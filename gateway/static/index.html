@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>*920*260# · Shared USSD</title>
-<meta name="description" content="One USSD code for every class project. Plug your app in, test it in the browser, go live.">
+<title>Shared toolkit · USSD and SMS for class projects</title>
+<meta name="description" content="USSD, SMS and soon storage for every class project, with one app ID and secret.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Figtree:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=VT323&display=swap" rel="stylesheet">
@@ -13,7 +13,7 @@
 <body>
 
 <header class="bar">
-  <a class="mark" href="#top" aria-label="Shared USSD, home"><span class="star" aria-hidden="true">✱</span> shared ussd</a>
+  <a class="mark" href="#top" aria-label="Shared toolkit, home"><span class="star" aria-hidden="true">✱</span> shared toolkit</a>
   <nav aria-label="Sections">
     <a href="#register">Register</a>
     <a href="#docs">Docs</a>
@@ -25,10 +25,14 @@
 
   <section class="hero">
     <div class="hero-copy">
-      <p class="eyebrow reveal">Shared USSD for class projects</p>
-      <h1 class="reveal">One code.<br><em>Every project.</em></h1>
-      <p class="dial reveal" aria-label="Short code"><span data-code>*920*260#</span><span class="caret" aria-hidden="true"></span></p>
-      <p class="lede reveal">People dial it, pick your project, and the session goes to your app.</p>
+      <p class="eyebrow reveal">For class projects</p>
+      <h1 class="reveal">One toolkit.<br><em>Every project.</em></h1>
+      <ul class="kit reveal" aria-label="What's in the toolkit">
+        <li><span class="kit-name">USSD</span><span class="kit-code" data-code>*920*260#</span></li>
+        <li><span class="kit-name">SMS</span><span class="kit-val">to any Ghana number</span></li>
+        <li class="soon"><span class="kit-name">Storage</span><span class="kit-val">coming soon</span></li>
+      </ul>
+      <p class="lede reveal">Plug your project in with one app ID and secret, and never touch our code.</p>
       <div class="actions reveal">
         <a class="btn btn-ink" href="#register">Connect your app</a>
         <button type="button" class="btn btn-ghost" data-copy-prompt>Copy agent prompt</button>
@@ -60,14 +64,14 @@
     <ol>
       <li><span class="num">01</span><h2>Build</h2><p><button type="button" class="link" data-copy-prompt>Copy the agent prompt</button> into your project, or read the <a href="#docs">docs</a>.</p></li>
       <li><span class="num">02</span><h2>Register</h2><p>Add your endpoint below and try it on the phone above.</p></li>
-      <li><span class="num">03</span><h2>Go live</h2><p><a href="https://github.com/ASU-MICS-2028/shared-api/issues">Open an issue</a>. We add you to the menu, and turn on <a href="#sms">SMS</a> if you ask.</p></li>
+      <li><span class="num">03</span><h2>Go live</h2><p><a href="https://github.com/ASU-MICS-2028/shared-api/issues">Open an issue</a>. Ask for a menu number, <a href="#sms">SMS</a>, or both.</p></li>
     </ol>
   </section>
 
   <section id="register" class="block split">
     <div class="block-head">
       <h2>Register your app</h2>
-      <p>It starts in sandbox: only the simulator reaches it until we put it live.</p>
+      <p>One app ID and secret for every tool. It starts in sandbox until we put it live.</p>
     </div>
     <div>
       <form id="reg-form" class="form">
@@ -105,7 +109,7 @@
     </div>
 
     <details class="doc" open>
-      <summary>Request and reply</summary>
+      <summary><span class="tag">USSD</span>Request and reply</summary>
       <p>For each screen we <code>POST</code> JSON to your URL. <code>path</code> is everything typed since your app was chosen, <code>[]</code> on your first screen.</p>
 <pre><code>{ "session_id": "nalo:8f2c…", "phone": "233201234567", "network": "MTN",
   "input": "2", "path": ["1", "2"], "simulated": false }</code></pre>
@@ -115,7 +119,7 @@
     </details>
 
     <details class="doc">
-      <summary>Verify it's really us</summary>
+      <summary><span class="tag">USSD</span>Verify it's really us</summary>
       <p><code>X-USSD-Signature</code> = hex HMAC-SHA256 of <code>X-USSD-Timestamp + "." + raw body</code>, made with your secret. Reject the request if it doesn't match or is more than 5 minutes old.</p>
 <pre><code>def is_from_gateway(secret, timestamp, signature, raw_body):
     if abs(time.time() - int(timestamp)) > 300:
@@ -125,7 +129,7 @@
     </details>
 
     <details class="doc" id="sms">
-      <summary>Send an SMS</summary>
+      <summary><span class="tag">SMS</span>Send a message</summary>
       <p>Ask for SMS in your go-live issue; you don't need a menu slot for it. Once it's on, call this from your backend with your app ID and secret. Ghana numbers only, up to 459 characters, and 50 SMS per app per day.</p>
 <pre><code>POST https://ussd.mesorablocks.online/api/apps/&lt;app_id&gt;/sms
 X-App-Secret: &lt;your secret&gt;
@@ -177,7 +181,7 @@ X-App-Secret: &lt;your secret&gt;
 </main>
 
 <footer class="foot">
-  <span>✱ shared ussd</span>
+  <span>✱ shared toolkit</span>
   <a href="https://github.com/ASU-MICS-2028/shared-api">Source</a>
   <a href="https://github.com/ASU-MICS-2028/shared-api/issues">Ask to go live</a>
 </footer>

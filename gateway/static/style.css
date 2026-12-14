@@ -61,15 +61,17 @@ h1 {
   letter-spacing: -0.02em; margin: 0 0 28px;
 }
 h1 em { color: var(--coral); }
-.dial {
-  display: inline-flex; align-items: center;
-  font: 500 clamp(26px, 3.4vw, 40px) var(--mono); letter-spacing: -0.03em;
-  background: var(--ink); color: var(--paper);
-  padding: 10px 22px; border-radius: 999px; margin: 0 0 26px;
-  box-shadow: 0 14px 30px -14px rgba(21, 35, 28, .55);
+.kit { list-style: none; padding: 0; margin: 0 0 28px; max-width: 440px; border-top: 1px solid var(--line); }
+.kit li { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.kit-name { font: 400 30px/1 var(--serif); }
+.kit-val { font: 14px var(--mono); color: var(--muted); }
+.kit-code {
+  font: 500 20px var(--mono); letter-spacing: -0.02em; background: var(--ink); color: var(--paper);
+  padding: 6px 14px; border-radius: 999px; box-shadow: 0 10px 24px -12px rgba(21, 35, 28, .55);
 }
-.caret { width: 3px; height: 1em; background: var(--coral); margin-left: 6px; animation: blink 1.1s steps(1) infinite; }
-@keyframes blink { 50% { opacity: 0; } }
+.kit .soon { opacity: .55; }
+.kit .soon .kit-val { font-style: italic; }
+.tag { font: 500 11px var(--mono); letter-spacing: .08em; color: var(--coral); border: 1px solid currentColor; border-radius: 999px; padding: 2px 8px; margin-right: 12px; vertical-align: middle; }
 .lede { font-size: 19px; color: var(--ink-2); max-width: 34ch; margin: 0 0 32px; }
 .actions { display: flex; gap: 12px; flex-wrap: wrap; }
 
@@ -188,10 +190,10 @@ dd { margin: 4px 0 0; display: flex; gap: 10px; align-items: center; flex-wrap: 
 .doc:last-of-type { border-bottom: 1px solid var(--line); }
 .doc summary {
   cursor: pointer; list-style: none; padding: 18px 0;
-  font: 400 26px var(--serif); display: flex; justify-content: space-between;
+  font: 400 26px var(--serif); display: flex; align-items: center;
 }
 .doc summary::-webkit-details-marker { display: none; }
-.doc summary::after { content: "+"; font: 300 26px var(--sans); color: var(--coral); transition: transform .2s; }
+.doc summary::after { margin-left: auto; content: "+"; font: 300 26px var(--sans); color: var(--coral); transition: transform .2s; }
 .doc[open] summary::after { transform: rotate(45deg); }
 .doc > :not(summary) { max-width: 72ch; }
 .doc pre { background: var(--ink); color: #dfe7de; padding: 16px 18px; border-radius: 10px; overflow-x: auto; font: 13px/1.6 var(--mono); }

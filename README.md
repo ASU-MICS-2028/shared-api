@@ -1,4 +1,4 @@
-# Shared USSD gateway
+# Shared toolkit: USSD and SMS for class projects
 
 One USSD short code (`*920*260#`, through Nalo) shared by several class projects. People dial it and see a menu of team apps. When they pick one, the gateway passes the rest of the session to that team's own endpoint.
 
