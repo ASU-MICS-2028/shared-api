@@ -4,8 +4,9 @@ One USSD short code (`*920*260#`, through Nalo) shared by several class projects
 
 **Teams: start at https://ussd.mesorablocks.online.** The portal has the full docs. You register your endpoint there, test it in the simulator, and change it later. You don't need to touch this repo.
 
-1. Register your endpoint. You get an app ID, a secret and the next free menu number, and your app is live straight away at `*920*260*N#`.
-2. Test it in the simulator with your app ID, or on a real phone.
+1. Register your endpoint. You get an app ID and a secret. Your app starts in *sandbox*, which only the simulator can reach.
+2. Test it in the simulator with your app ID.
+3. Ask the gateway owner to put it live. You get a menu number, and people can also dial straight to you with `*920*260*N#`.
 
 You can keep an existing Africa's Talking or Nalo endpoint as it is; pick its format when you register.
 
@@ -26,13 +27,13 @@ Phone ─▶ Nalo ─▶ POST /ussd/nalo/<token> ─▶ root menu (live apps)
 | Variable | Purpose |
 |---|---|
 | `NALO_PATH_TOKEN` | Random token in the callback URL given to Nalo (`/ussd/nalo/<token>`). Nalo doesn't sign its requests, so this token is what stops other people from posting fake sessions with any phone number. |
-| `ADMIN_TOKEN` | Unlocks `/admin`, where you can disable an app, take it off the menu (sandbox), or change its menu number. |
+| `ADMIN_TOKEN` | Unlocks `/admin`, where you put apps live, move them back to sandbox, or disable them. |
 | `SERVICE_CODE` | `*920*260#`. Enables direct dial (`*920*260*N#`). |
 | `DB_PATH` | Default `/data/gateway.db`. |
 | `MENU_TITLE` | First line of the root menu. Default: `Choose a service`. |
 | `APP_TIMEOUT_SECONDS` | How long to wait for an app. Default: 4. |
 | `DEBUG_NALO` | `1` logs the shape of each Nalo request (field names, `MSGTYPE`, `USERDATA`), never the phone number. |
-| `NALO_SMS_API_KEY` | Nalo SMS key. Teams send SMS with `POST /api/apps/<id>/sms` and their `X-App-Secret`. |
+| `NALO_SMS_API_KEY` | Nalo SMS key. Approved (live) apps send SMS with `POST /api/apps/<id>/sms` and their `X-App-Secret`. |
 | `NALO_SMS_SENDER_ID` | Approved Nalo sender ID. SMS is off until both are set. |
 | `SMS_DAILY_LIMIT` | SMS each app can send per day (UTC), so one team can't burn the credit. Default: 50. |
 | `ALLOW_PRIVATE_URLS` | `1` allows `http://` and private addresses. Local development only. |

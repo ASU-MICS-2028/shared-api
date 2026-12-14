@@ -273,26 +273,16 @@ def owned(app_id: str, secret: str) -> sqlite3.Row:
     return a
 
 
-def next_option() -> str:
-    used = {r[0] for r in db.execute("select option from apps where option is not null")}
-    n = 0
-    while str(n) in used:
-        n += 1
-    return str(n)
-
-
-# ponytail: no rate limit and no review: registering goes straight onto the menu; admin can disable.
-# Menu text grows with each app; paginate the root menu if it nears ~160 chars.
+# ponytail: no rate limit on registration; sandbox apps can't reach the real menu, add one if spammed
 @app.post("/api/apps", status_code=201)
 async def register(body: AppIn):
     await validate(body.url, body.format)
     app_id, secret = secrets.token_hex(4), secrets.token_hex(32)
-    # no await between picking the option and inserting it, so one process can't hand it out twice
     db.execute(
-        "insert into apps(id, name, team, contact, url, format, secret, option, status, created_at)"
-        " values (?,?,?,?,?,?,?,?,'live',?)",
+        "insert into apps(id, name, team, contact, url, format, secret, created_at)"
+        " values (?,?,?,?,?,?,?,?)",
         (app_id, body.name.strip(), body.team.strip(), body.contact.strip(), body.url.strip(),
-         body.format, secret, next_option(), datetime.now(UTC).isoformat(timespec="seconds")),
+         body.format, secret, datetime.now(UTC).isoformat(timespec="seconds")),
     )
     return {**public(get_app(app_id)), "secret": secret}
 
@@ -365,8 +355,8 @@ def to_msisdn(number: str) -> str:
 @app.post("/api/apps/{app_id}/sms")
 async def send_sms(app_id: str, body: SmsIn, x_app_secret: str = Header()):
     a = owned(app_id, x_app_secret)
-    if a["status"] == "disabled":
-        raise HTTPException(403, "App is disabled")
+    if a["status"] != "live":  # only approved apps spend our Nalo credit
+        raise HTTPException(403, "SMS is for approved apps only")
     msisdn = to_msisdn(body.to)
     if not re.fullmatch(r"233\d{9}", msisdn):
         raise HTTPException(422, "to must be a Ghana number, e.g. 0241234567 or 233241234567")
