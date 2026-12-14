@@ -61,6 +61,23 @@ def is_from_gateway(secret: bytes, timestamp: str, signature: str, raw_body: byt
 - The endpoint is stateless apart from `path`. Use `session_id` as a key if you need to remember something during a session.
 - Don't log full phone numbers.
 
+## Sending SMS (only if this project needs it)
+
+Once our app is approved, the gateway can send SMS for us. Call it from the backend only, never from a browser or app:
+
+```
+POST https://ussd.mesorablocks.online/api/apps/<app_id>/sms
+X-App-Secret: <the same secret as USSD_GATEWAY_SECRET>
+Content-Type: application/json
+
+{ "to": "0241234567", "message": "Your booking is confirmed." }
+```
+
+- Read the app ID from the environment, for example `USSD_GATEWAY_APP_ID`.
+- Ghana numbers only, up to 459 characters, and 50 SMS per app per day.
+- Status codes: 403 means the app isn't approved yet, 429 means the daily limit is used up, and 502 means the provider rejected it. Handle these without crashing.
+- Never send SMS for `simulated: true` requests, and never send it inside the 4-second USSD reply. Send it afterwards, for example in a background task.
+
 ## Tests
 
 Add tests for:
@@ -77,6 +94,6 @@ Add tests for:
 2. Register it at https://ussd.mesorablocks.online/#register with format `gateway`, then save the app ID and the secret. The secret is shown only once.
 3. Set `USSD_GATEWAY_SECRET` to that secret in the deployed environment.
 4. Test it in the simulator at https://ussd.mesorablocks.online, entering the app ID.
-5. Ask for the app to be put live, so it gets a number on the `*920*260#` menu, by opening an issue at https://github.com/ASU-MICS-2028/shared-ussd-api/issues.
+5. Ask for the app to be put live, so it gets a number on the `*920*260#` menu, by opening an issue at https://github.com/ASU-MICS-2028/shared-api/issues.
 
 Full reference: https://ussd.mesorablocks.online/#docs

@@ -140,13 +140,14 @@ h1 em { color: var(--coral); }
 /* ---------- steps ---------- */
 .steps ol {
   list-style: none; margin: 0; padding: 36px 0;
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px;
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 32px;
   border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
 }
 .steps .num { font: 500 13px var(--mono); color: var(--coral); }
 .steps h2 { font: 400 32px/1.1 var(--serif); margin: 6px 0 6px; }
 .steps p { margin: 0; color: var(--muted); }
 .steps [data-direct] { font-family: var(--mono); font-size: .9em; color: var(--ink); }
+.steps p a { color: var(--coral); }
 
 /* ---------- blocks ---------- */
 .block { padding: 96px 0 0; }
@@ -239,6 +240,7 @@ th, td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); vertic
 }
 
 /* ---------- small screens ---------- */
+@media (max-width: 1100px) { .steps ol { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 860px) {
   .hero, .split { grid-template-columns: 1fr; }
   .hero { min-height: 0; padding-top: 24px; }

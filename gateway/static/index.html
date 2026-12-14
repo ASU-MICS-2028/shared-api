@@ -18,6 +18,7 @@
     <a href="#agent">Agent prompt</a>
     <a href="#register">Register</a>
     <a href="#docs">Docs</a>
+    <a href="#sms">SMS</a>
     <a href="#manage">Manage</a>
   </nav>
 </header>
@@ -29,7 +30,7 @@
       <p class="eyebrow reveal">Shared USSD for class projects</p>
       <h1 class="reveal">One code.<br><em>Every project.</em></h1>
       <p class="dial reveal" aria-label="Short code"><span data-code>*920*260#</span><span class="caret" aria-hidden="true"></span></p>
-      <p class="lede reveal">People dial it, pick your project, and the session goes to your app. You plug in your own endpoint and never touch our code.</p>
+      <p class="lede reveal">People dial it, pick your project, and the session goes to your app. You plug in your own endpoint and never touch our code, and you can text your users too.</p>
       <div class="actions reveal">
         <a class="btn btn-ink" href="#register">Connect your app</a>
         <button type="button" class="btn btn-ghost" data-copy-prompt>Copy agent prompt</button>
@@ -61,7 +62,8 @@
     <ol>
       <li><span class="num">01</span><h2>Register</h2><p>Add your endpoint. You get an app ID and a secret.</p></li>
       <li><span class="num">02</span><h2>Test</h2><p>Dial it in the simulator above while it's in sandbox.</p></li>
-      <li><span class="num">03</span><h2>Go live</h2><p>Get a number on the menu, and on <span data-direct>*920*260*N#</span>.</p></li>
+      <li><span class="num">03</span><h2>Go live</h2><p>Once we approve it, you get a number on the menu, and on <span data-direct>*920*260*N#</span>.</p></li>
+      <li><span class="num">04</span><h2>Send SMS</h2><p>Approved apps can text their users, up to 50 a day. <a href="#sms">How</a></p></li>
     </ol>
   </section>
 
@@ -109,6 +111,7 @@
           <div><dt>Secret</dt><dd><code id="reg-secret" class="secret"></code><button type="button" class="btn btn-ghost btn-sm" id="reg-copy">Copy</button></dd></div>
         </dl>
         <p>Set it as <code>USSD_GATEWAY_SECRET</code> in your backend, then <a href="#top" id="reg-try">try it on the phone ↑</a></p>
+        <p>Once it's approved, the same app ID and secret also <a href="#sms">send SMS</a>.</p>
       </div>
     </div>
   </section>
@@ -126,6 +129,26 @@
   "input": "2", "path": ["1", "2"], "simulated": false }</code></pre>
       <p>Reply with:</p>
 <pre><code>{ "message": "1. Brakes\n2. Battery", "end": false }</code></pre>
+    </details>
+
+    <details class="doc" id="sms">
+      <summary>Send an SMS</summary>
+      <p>Once your app is approved, call this from your backend with your app ID and secret. Ghana numbers only, up to 459 characters, and 50 SMS per app per day.</p>
+<pre><code>POST https://ussd.mesorablocks.online/api/apps/&lt;app_id&gt;/sms
+X-App-Secret: &lt;your secret&gt;
+
+{ "to": "0241234567", "message": "Your booking is confirmed." }</code></pre>
+      <p>You get back <code>{"sent": true, "job_id": "…", "remaining_today": 49}</code>.</p>
+      <table>
+        <thead><tr><th>Status</th><th>Means</th></tr></thead>
+        <tbody>
+          <tr><td><code>403</code></td><td>Your app isn't approved yet, or it's disabled.</td></tr>
+          <tr><td><code>422</code></td><td>Not a Ghana number, or the message is empty or too long.</td></tr>
+          <tr><td><code>429</code></td><td>You've sent today's 50. It resets at midnight UTC.</td></tr>
+          <tr><td><code>502</code></td><td>The SMS provider rejected it. It doesn't count towards your limit.</td></tr>
+        </tbody>
+      </table>
+      <p>Call it from your backend only, never from a browser or app, so the secret stays private. Don't send SMS for <code>simulated</code> sessions.</p>
     </details>
 
     <details class="doc">
@@ -148,16 +171,6 @@
         return False
     expected = hmac.new(secret, timestamp.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, signature)</code></pre>
-    </details>
-
-    <details class="doc">
-      <summary>Send an SMS</summary>
-      <p>Once your app is approved, call this from your backend with your app ID and secret. Ghana numbers only, up to 459 characters, and 50 SMS per app per day.</p>
-<pre><code>POST /api/apps/&lt;app_id&gt;/sms
-X-App-Secret: &lt;your secret&gt;
-
-{ "to": "0241234567", "message": "Your booking is confirmed." }</code></pre>
-      <p>You get back <code>{"sent": true, "job_id": "…", "remaining_today": 49}</code>. <code>429</code> means you've hit today's limit. Don't send SMS for <code>simulated</code> sessions.</p>
     </details>
 
     <details class="doc">
@@ -205,8 +218,8 @@ X-App-Secret: &lt;your secret&gt;
 
 <footer class="foot">
   <span>✱ shared ussd</span>
-  <a href="https://github.com/ASU-MICS-2028/shared-ussd-api">Source</a>
-  <a href="https://github.com/ASU-MICS-2028/shared-ussd-api/issues">Ask to go live</a>
+  <a href="https://github.com/ASU-MICS-2028/shared-api">Source</a>
+  <a href="https://github.com/ASU-MICS-2028/shared-api/issues">Ask to go live</a>
 </footer>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>

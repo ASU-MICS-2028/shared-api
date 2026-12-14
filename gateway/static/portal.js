@@ -134,3 +134,8 @@ $("edit-form").onsubmit = async (e) => {
     msg.textContent = err.message;
   }
 };
+
+// Links to a collapsed reference section (#sms) open it.
+const openTarget = () => { const d = document.getElementById(location.hash.slice(1)); if (d?.tagName === "DETAILS") d.open = true; };
+addEventListener("hashchange", openTarget);
+openTarget();
