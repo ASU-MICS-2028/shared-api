@@ -53,6 +53,10 @@ db.execute(
         url text not null, format text not null, secret text not null,
         option text unique, status text not null default 'sandbox', created_at text not null)"""
 )
+if "sms" not in {r["name"] for r in db.execute("pragma table_info(apps)")}:
+    # SMS became its own switch; apps that were live could already send, so they keep it.
+    db.execute("alter table apps add column sms integer not null default 0")
+    db.execute("update apps set sms = 1 where status = 'live'")
 db.execute("create table if not exists sms(app_id text not null, msisdn text not null, ok integer not null,"
            " job_id text, created_at text not null)")
 
@@ -253,7 +257,8 @@ class AppUpdate(BaseModel):
 
 
 def public(a: sqlite3.Row) -> dict:
-    return {k: a[k] for k in ("id", "name", "team", "contact", "url", "format", "option", "status")}
+    return {k: a[k] for k in ("id", "name", "team", "contact", "url", "format", "option", "status")} | {
+        "sms": bool(a["sms"])}
 
 
 async def validate(url: str | None, fmt: str | None):
@@ -330,6 +335,16 @@ async def admin_live(app_id: str, body: Approve, authorization: str = Header("")
     return public(get_app(app_id))
 
 
+@app.post("/api/admin/apps/{app_id}/sms/{state}")
+async def admin_sms(app_id: str, state: str, authorization: str = Header("")):
+    """SMS is switched on per app, separately from the menu, so an SMS-only app needs no slot."""
+    admin(authorization)
+    if state not in ("on", "off") or get_app(app_id) is None:
+        raise HTTPException(404)
+    db.execute("update apps set sms = ? where id = ?", (int(state == "on"), app_id))
+    return public(get_app(app_id))
+
+
 @app.post("/api/admin/apps/{app_id}/{status}")
 async def admin_status(app_id: str, status: str, authorization: str = Header("")):
     admin(authorization)
@@ -355,8 +370,8 @@ def to_msisdn(number: str) -> str:
 @app.post("/api/apps/{app_id}/sms")
 async def send_sms(app_id: str, body: SmsIn, x_app_secret: str = Header()):
     a = owned(app_id, x_app_secret)
-    if a["status"] != "live":  # only approved apps spend our Nalo credit
-        raise HTTPException(403, "SMS is for approved apps only")
+    if not a["sms"] or a["status"] == "disabled":  # only apps we switched on spend our Nalo credit
+        raise HTTPException(403, "SMS isn't switched on for this app")
     msisdn = to_msisdn(body.to)
     if not re.fullmatch(r"233\d{9}", msisdn):
         raise HTTPException(422, "to must be a Ghana number, e.g. 0241234567 or 233241234567")

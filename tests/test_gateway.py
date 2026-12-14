@@ -45,12 +45,14 @@ c = TestClient(main.app)
 ADMIN = {"Authorization": "Bearer adm"}
 
 
-def register(name, host, fmt="gateway", option=None):
+def register(name, host, fmt="gateway", option=None, sms=False):
     r = c.post("/api/apps", json={"name": name, "team": "Team", "contact": "t@x", "url": f"http://{host}/ussd", "format": fmt})
     assert r.status_code == 201, r.text
     a = r.json()
     if option is not None:
         assert c.post(f"/api/admin/apps/{a['id']}/live", json={"option": option}, headers=ADMIN).status_code == 200
+    if sms:
+        assert c.post(f"/api/admin/apps/{a['id']}/sms/on", headers=ADMIN).json()["sms"] is True
     return a
 
 
@@ -61,9 +63,9 @@ def reset():
     main.sessions.clear()
     calls.clear()
     global AC, AT, NL, DOWN, SANDBOX
-    AC = register("AutoCare", "autocare", option="0")
+    AC = register("AutoCare", "autocare", option="0", sms=True)
     DOWN = register("Air Quality Watch", "down", option="1")
-    AT = register("AgroConnect", "at", "africastalking", option="3")
+    AT = register("AgroConnect", "at", "africastalking", option="3", sms=True)
     NL = register("Legacy", "nalo", "nalo", option="4")
     SANDBOX = register("Sandboxed", "autocare")
 
@@ -196,7 +198,17 @@ def test_sms_sends_through_nalo_with_daily_limit():
 def test_sms_needs_secret_ghana_number_and_approved_app():
     assert sms(AC, secret="wrong").status_code == 404
     assert sms(AC, to="+44 7700 900123").status_code == 422
-    assert sms(SANDBOX).status_code == 403  # not approved yet
+    assert sms(NL).status_code == 403  # live on the menu, but SMS not switched on
     c.post(f"/api/admin/apps/{AC['id']}/disabled", headers=ADMIN)
     assert sms(AC).status_code == 403
     assert not any(r.url.host == "sms.nalosolutions.com" for r, _ in calls)
+
+
+def test_sms_switch_is_separate_from_the_menu():
+    assert sms(SANDBOX).status_code == 403
+    assert c.post(f"/api/admin/apps/{SANDBOX['id']}/sms/on").status_code == 401  # admin only
+    c.post(f"/api/admin/apps/{SANDBOX['id']}/sms/on", headers=ADMIN)
+    assert sms(SANDBOX).status_code == 200  # SMS-only app, no menu slot needed
+    assert "Sandboxed" not in nalo("*920*260#", new=True)["MSG"]
+    c.post(f"/api/admin/apps/{SANDBOX['id']}/sms/off", headers=ADMIN)
+    assert sms(SANDBOX).status_code == 403

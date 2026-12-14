@@ -63,7 +63,7 @@ def is_from_gateway(secret: bytes, timestamp: str, signature: str, raw_body: byt
 
 ## Sending SMS (only if this project needs it)
 
-Once our app is approved, the gateway can send SMS for us. Call it from the backend only, never from a browser or app:
+Once the gateway admin switches SMS on for our app (ask for it in the go-live issue), the gateway can send SMS for us. Call it from the backend only, never from a browser or app:
 
 ```
 POST https://ussd.mesorablocks.online/api/apps/<app_id>/sms
@@ -75,7 +75,7 @@ Content-Type: application/json
 
 - Read the app ID from the environment, for example `USSD_GATEWAY_APP_ID`.
 - Ghana numbers only, up to 459 characters, and 50 SMS per app per day.
-- Status codes: 403 means the app isn't approved yet, 429 means the daily limit is used up, and 502 means the provider rejected it. Handle these without crashing.
+- Status codes: 403 means SMS isn't switched on for the app yet, 429 means the daily limit is used up, and 502 means the provider rejected it. Handle these without crashing.
 - Never send SMS for `simulated: true` requests, and never send it inside the 4-second USSD reply. Send it afterwards, for example in a background task.
 
 ## Tests

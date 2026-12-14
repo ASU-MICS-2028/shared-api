@@ -33,7 +33,7 @@ Phone ─▶ Nalo ─▶ POST /ussd/nalo/<token> ─▶ root menu (live apps)
 | `MENU_TITLE` | First line of the root menu. Default: `Choose a service`. |
 | `APP_TIMEOUT_SECONDS` | How long to wait for an app. Default: 4. |
 | `DEBUG_NALO` | `1` logs the shape of each Nalo request (field names, `MSGTYPE`, `USERDATA`), never the phone number. |
-| `NALO_SMS_API_KEY` | Nalo SMS key. Approved (live) apps send SMS with `POST /api/apps/<id>/sms` and their `X-App-Secret`. |
+| `NALO_SMS_API_KEY` | Nalo SMS key. Apps with SMS switched on at /admin send SMS with `POST /api/apps/<id>/sms` and their `X-App-Secret`. |
 | `NALO_SMS_SENDER_ID` | Approved Nalo sender ID. SMS is off until both are set. |
 | `SMS_DAILY_LIMIT` | SMS each app can send per day (UTC), so one team can't burn the credit. Default: 50. |
 | `ALLOW_PRIVATE_URLS` | `1` allows `http://` and private addresses. Local development only. |
