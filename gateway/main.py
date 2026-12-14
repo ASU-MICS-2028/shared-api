@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
+import boto3
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, RedirectResponse
@@ -44,6 +45,12 @@ NALO_SMS_URL = "https://sms.nalosolutions.com/smsbackend/Resl_Nalo/send-message/
 NALO_SMS_API_KEY = os.environ.get("NALO_SMS_API_KEY", "")
 NALO_SMS_SENDER_ID = os.environ.get("NALO_SMS_SENDER_ID", "")
 SMS_DAILY_LIMIT = int(os.environ.get("SMS_DAILY_LIMIT", "50"))  # per app, it's our Nalo credit
+R2_ENDPOINT = os.environ.get("R2_ENDPOINT", "")  # https://<account>.r2.cloudflarestorage.com
+R2_BUCKET = os.environ.get("R2_BUCKET", "")
+R2_ACCESS_KEY_ID = os.environ.get("R2_ACCESS_KEY_ID", "")
+R2_SECRET_ACCESS_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "")
+STORAGE_QUOTA_MB = int(os.environ.get("STORAGE_QUOTA_MB", "100"))  # per app
+MAX_FILE_MB = 10
 
 db = sqlite3.connect(DB_PATH, isolation_level=None, check_same_thread=False)
 db.row_factory = sqlite3.Row
@@ -57,6 +64,10 @@ if "sms" not in {r["name"] for r in db.execute("pragma table_info(apps)")}:
     # SMS became its own switch; apps that were live could already send, so they keep it.
     db.execute("alter table apps add column sms integer not null default 0")
     db.execute("update apps set sms = 1 where status = 'live'")
+if "storage" not in {r["name"] for r in db.execute("pragma table_info(apps)")}:
+    db.execute("alter table apps add column storage integer not null default 0")
+db.execute("create table if not exists files(app_id text not null, name text not null, size integer not null,"
+           " content_type text not null, created_at text not null, primary key (app_id, name))")
 db.execute("create table if not exists sms(app_id text not null, msisdn text not null, ok integer not null,"
            " job_id text, created_at text not null)")
 
@@ -258,7 +269,7 @@ class AppUpdate(BaseModel):
 
 def public(a: sqlite3.Row) -> dict:
     return {k: a[k] for k in ("id", "name", "team", "contact", "url", "format", "option", "status")} | {
-        "sms": bool(a["sms"])}
+        "sms": bool(a["sms"]), "storage": bool(a["storage"])}
 
 
 async def validate(url: str | None, fmt: str | None):
@@ -335,13 +346,13 @@ async def admin_live(app_id: str, body: Approve, authorization: str = Header("")
     return public(get_app(app_id))
 
 
-@app.post("/api/admin/apps/{app_id}/sms/{state}")
-async def admin_sms(app_id: str, state: str, authorization: str = Header("")):
-    """SMS is switched on per app, separately from the menu, so an SMS-only app needs no slot."""
+@app.post("/api/admin/apps/{app_id}/{feature}/{state}")
+async def admin_feature(app_id: str, feature: str, state: str, authorization: str = Header("")):
+    """SMS and storage are switched on per app, separately from the menu, so they need no slot."""
     admin(authorization)
-    if state not in ("on", "off") or get_app(app_id) is None:
+    if feature not in ("sms", "storage") or state not in ("on", "off") or get_app(app_id) is None:
         raise HTTPException(404)
-    db.execute("update apps set sms = ? where id = ?", (int(state == "on"), app_id))
+    db.execute(f"update apps set {feature} = ? where id = ?", (int(state == "on"), app_id))  # feature is whitelisted
     return public(get_app(app_id))
 
 
@@ -396,6 +407,86 @@ async def send_sms(app_id: str, body: SmsIn, x_app_secret: str = Header()):
         log.warning("sms for app %s failed: nalo status %r", app_id, data.get("status"))
         raise HTTPException(502, "SMS provider rejected the message")
     return {"sent": True, "job_id": data.get("job_id"), "remaining_today": SMS_DAILY_LIMIT - sent - 1}
+
+
+# ---------- Storage (Cloudflare R2, S3 API) ----------
+# Each app gets its own folder, toolkit/<app_id>/, in the shared bucket, and a size quota.
+# Files go through the gateway on upload (so we can enforce size and quota) and come back
+# as short-lived signed links, so downloads never pass through this server.
+
+s3 = boto3.client("s3", endpoint_url=R2_ENDPOINT or None, region_name="auto",
+                  aws_access_key_id=R2_ACCESS_KEY_ID or None, aws_secret_access_key=R2_SECRET_ACCESS_KEY or None)
+FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,4}")
+
+
+def storage_app(app_id: str, secret: str, name: str | None = None) -> sqlite3.Row:
+    a = owned(app_id, secret)
+    if not a["storage"] or a["status"] == "disabled":
+        raise HTTPException(403, "Storage isn't switched on for this app")
+    if not (R2_ENDPOINT and R2_BUCKET and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY):
+        raise HTTPException(503, "Storage is not set up on the gateway")
+    if name is not None and (not FILE_NAME.fullmatch(name) or ".." in name):
+        raise HTTPException(422, "Use letters, digits, '.', '_', '-' and up to 4 '/' in file names")
+    return a
+
+
+def file_out(r: sqlite3.Row) -> dict:
+    return {k: r[k] for k in ("name", "size", "content_type", "created_at")}
+
+
+@app.put("/api/apps/{app_id}/files/{name:path}", status_code=201)
+async def put_file(app_id: str, name: str, request: Request, x_app_secret: str = Header()):
+    storage_app(app_id, x_app_secret, name)
+    if int(request.headers.get("content-length") or 0) > MAX_FILE_MB * 1_000_000:
+        raise HTTPException(413, f"Files can be up to {MAX_FILE_MB} MB")
+    body = await request.body()  # ponytail: read into memory; fine at 10 MB, stream if the limit grows
+    if not body:
+        raise HTTPException(422, "Empty file")
+    if len(body) > MAX_FILE_MB * 1_000_000:
+        raise HTTPException(413, f"Files can be up to {MAX_FILE_MB} MB")
+    used = db.execute("select coalesce(sum(size), 0) from files where app_id = ? and name != ?",
+                      (app_id, name)).fetchone()[0]
+    if used + len(body) > STORAGE_QUOTA_MB * 1_000_000:
+        raise HTTPException(507, f"This would go over your {STORAGE_QUOTA_MB} MB storage quota")
+    ctype = request.headers.get("content-type") or "application/octet-stream"
+    await asyncio.to_thread(s3.put_object, Bucket=R2_BUCKET, Key=f"toolkit/{app_id}/{name}", Body=body,
+                            ContentType=ctype)
+    db.execute("insert or replace into files values (?,?,?,?,?)",
+               (app_id, name, len(body), ctype, datetime.now(UTC).isoformat(timespec="seconds")))
+    return file_out(db.execute("select * from files where app_id = ? and name = ?", (app_id, name)).fetchone())
+
+
+@app.get("/api/apps/{app_id}/files")
+async def list_files(app_id: str, x_app_secret: str = Header()):
+    storage_app(app_id, x_app_secret)
+    rows = db.execute("select * from files where app_id = ? order by name", (app_id,)).fetchall()
+    used = sum(r["size"] for r in rows)
+    return {"files": [file_out(r) for r in rows], "used_bytes": used, "quota_bytes": STORAGE_QUOTA_MB * 1_000_000}
+
+
+def stored(app_id: str, name: str) -> sqlite3.Row:
+    r = db.execute("select * from files where app_id = ? and name = ?", (app_id, name)).fetchone()
+    if r is None:
+        raise HTTPException(404, "No file with that name")
+    return r
+
+
+@app.get("/api/apps/{app_id}/files/{name:path}")
+async def get_file(app_id: str, name: str, x_app_secret: str = Header()):
+    """A signed download link valid for 15 minutes. Hand it to a browser or app as it is."""
+    storage_app(app_id, x_app_secret, name)
+    r = stored(app_id, name)
+    url = s3.generate_presigned_url("get_object", Params={"Bucket": R2_BUCKET, "Key": f"toolkit/{app_id}/{name}"},
+                                    ExpiresIn=900)
+    return file_out(r) | {"url": url, "expires_in": 900}
+
+
+@app.delete("/api/apps/{app_id}/files/{name:path}", status_code=204)
+async def delete_file(app_id: str, name: str, x_app_secret: str = Header()):
+    storage_app(app_id, x_app_secret, name)
+    stored(app_id, name)
+    await asyncio.to_thread(s3.delete_object, Bucket=R2_BUCKET, Key=f"toolkit/{app_id}/{name}")
+    db.execute("delete from files where app_id = ? and name = ?", (app_id, name))
 
 
 # ---------- pages ----------

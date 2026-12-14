@@ -24,7 +24,7 @@
     <p class="error" id="err" role="alert"></p>
   </form>
   <table id="apps" hidden>
-    <thead><tr><th>#</th><th>App</th><th>Team</th><th>Endpoint</th><th>Status</th><th>SMS</th><th></th></tr></thead>
+    <thead><tr><th>#</th><th>App</th><th>Team</th><th>Endpoint</th><th>Status</th><th>SMS</th><th>Storage</th><th></th></tr></thead>
     <tbody></tbody>
   </table>
 </main>
@@ -77,6 +77,7 @@ async function load() {
     cell(tr, `${a.url}\n${a.format}`);
     cell(tr, a.status, `status-${a.status}`);
     cell(tr, a.sms ? "on" : "off", a.sms ? "status-live" : "");
+    cell(tr, a.storage ? "on" : "off", a.storage ? "status-live" : "");
     const act = tr.insertCell();
     if (a.status !== "live") {
       button(act, "Put live", "btn-ink", () => {
@@ -86,6 +87,7 @@ async function load() {
     }
     if (a.status !== "sandbox") button(act, "Sandbox", "btn-ghost", () => api(`/api/admin/apps/${a.id}/sandbox`, "POST"));
     button(act, a.sms ? "SMS off" : "SMS on", "btn-ghost", () => api(`/api/admin/apps/${a.id}/sms/${a.sms ? "off" : "on"}`, "POST"));
+    button(act, a.storage ? "Storage off" : "Storage on", "btn-ghost", () => api(`/api/admin/apps/${a.id}/storage/${a.storage ? "off" : "on"}`, "POST"));
     if (a.status !== "disabled") button(act, "Disable", "btn-ghost", () => api(`/api/admin/apps/${a.id}/disabled`, "POST"));
   }
   $("apps").hidden = false;

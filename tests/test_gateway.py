@@ -11,6 +11,8 @@ os.environ.update(
     DB_PATH=str(Path(tempfile.mkdtemp()) / "test.db"), ALLOW_PRIVATE_URLS="1",
     SERVICE_CODE="*920*260#", NALO_PATH_TOKEN="tok", ADMIN_TOKEN="adm",
     NALO_SMS_API_KEY="key", NALO_SMS_SENDER_ID="Class", SMS_DAILY_LIMIT="2",
+    R2_ENDPOINT="https://r2.example", R2_BUCKET="b", R2_ACCESS_KEY_ID="k", R2_SECRET_ACCESS_KEY="s",
+    STORAGE_QUOTA_MB="1",
 )
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -41,6 +43,23 @@ def fake_app(request: httpx.Request) -> httpx.Response:
 
 
 main.client = httpx.AsyncClient(transport=httpx.MockTransport(fake_app))
+
+
+class FakeS3:
+    def __init__(self):
+        self.objects = {}
+
+    def put_object(self, Bucket, Key, Body, ContentType):
+        self.objects[Key] = (Body, ContentType)
+
+    def delete_object(self, Bucket, Key):
+        self.objects.pop(Key, None)
+
+    def generate_presigned_url(self, op, Params, ExpiresIn):
+        return f"https://signed.example/{Params['Key']}?exp={ExpiresIn}"
+
+
+main.s3 = FakeS3()
 c = TestClient(main.app)
 ADMIN = {"Authorization": "Bearer adm"}
 
@@ -60,6 +79,8 @@ def register(name, host, fmt="gateway", option=None, sms=False):
 def reset():
     main.db.execute("delete from apps")
     main.db.execute("delete from sms")
+    main.db.execute("delete from files")
+    main.s3.objects.clear()
     main.sessions.clear()
     calls.clear()
     global AC, AT, NL, DOWN, SANDBOX
@@ -212,3 +233,35 @@ def test_sms_switch_is_separate_from_the_menu():
     assert "Sandboxed" not in nalo("*920*260#", new=True)["MSG"]
     c.post(f"/api/admin/apps/{SANDBOX['id']}/sms/off", headers=ADMIN)
     assert sms(SANDBOX).status_code == 403
+
+
+def files(app, method="get", name="", secret=None, **kw):
+    path = f"/api/apps/{app['id']}/files" + (f"/{name}" if name else "")
+    return c.request(method, path, headers={"X-App-Secret": secret or app["secret"], **kw.pop("headers", {})}, **kw)
+
+
+def test_storage_upload_list_link_delete():
+    assert files(AC).status_code == 403  # not switched on yet
+    c.post(f"/api/admin/apps/{AC['id']}/storage/on", headers=ADMIN)
+    r = files(AC, "put", "receipts/r1.pdf", content=b"%PDF", headers={"Content-Type": "application/pdf"})
+    assert r.status_code == 201 and r.json()["size"] == 4
+    assert main.s3.objects[f"toolkit/{AC['id']}/receipts/r1.pdf"] == (b"%PDF", "application/pdf")
+    listing = files(AC).json()
+    assert [f["name"] for f in listing["files"]] == ["receipts/r1.pdf"] and listing["used_bytes"] == 4
+    link = files(AC, name="receipts/r1.pdf").json()
+    assert link["url"].startswith(f"https://signed.example/toolkit/{AC['id']}/") and link["expires_in"] == 900
+    assert files(AC, "delete", "receipts/r1.pdf").status_code == 204
+    assert files(AC, name="receipts/r1.pdf").status_code == 404 and not main.s3.objects
+
+
+def test_storage_is_private_bounded_and_named_safely():
+    c.post(f"/api/admin/apps/{AC['id']}/storage/on", headers=ADMIN)
+    assert files(AC, "put", "a.txt", content=b"x", secret="wrong").status_code == 404
+    assert files(AT, "put", "a.txt", content=b"x").status_code == 403  # another app, switch off
+    for bad in ("../x", "a/../../b", ".hidden", "a b.txt"):
+        assert files(AC, "put", bad, content=b"x").status_code in (404, 422), bad
+    assert files(AC, "put", "big.bin", content=b"x" * 600_000).status_code == 201
+    assert files(AC, "put", "big2.bin", content=b"x" * 600_000).status_code == 507  # 1 MB quota
+    assert files(AC, "put", "big.bin", content=b"x" * 900_000).status_code == 201  # replacing doesn't double count
+    c.post(f"/api/admin/apps/{AC['id']}/storage/off", headers=ADMIN)
+    assert files(AC).status_code == 403

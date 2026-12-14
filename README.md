@@ -1,4 +1,4 @@
-# Shared toolkit: USSD and SMS for class projects
+# Shared toolkit: USSD, SMS and storage for class projects
 
 One USSD short code (`*920*260#`, through Nalo) shared by several class projects. People dial it and see a menu of team apps. When they pick one, the gateway passes the rest of the session to that team's own endpoint.
 
@@ -35,6 +35,10 @@ Phone ─▶ Nalo ─▶ POST /ussd/nalo/<token> ─▶ root menu (live apps)
 | `DEBUG_NALO` | `1` logs the shape of each Nalo request (field names, `MSGTYPE`, `USERDATA`), never the phone number. |
 | `NALO_SMS_API_KEY` | Nalo SMS key. Apps with SMS switched on at /admin send SMS with `POST /api/apps/<id>/sms` and their `X-App-Secret`. |
 | `NALO_SMS_SENDER_ID` | Approved Nalo sender ID. SMS is off until both are set. |
+| `R2_ENDPOINT` | Cloudflare R2 S3 endpoint, `https://<account>.r2.cloudflarestorage.com`. |
+| `R2_BUCKET` | Bucket name. Each app's files go under `toolkit/<app_id>/`. |
+| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 API token with read and write on that bucket. Storage is off until all four R2 settings are set. |
+| `STORAGE_QUOTA_MB` | Storage each app can use. Default: 100. Files are capped at 10 MB. |
 | `SMS_DAILY_LIMIT` | SMS each app can send per day (UTC), so one team can't burn the credit. Default: 50. |
 | `ALLOW_PRIVATE_URLS` | `1` allows `http://` and private addresses. Local development only. |
 

@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shared toolkit · USSD and SMS for class projects</title>
-<meta name="description" content="USSD, SMS and soon storage for every class project, with one app ID and secret.">
+<title>Shared toolkit · USSD, SMS and storage for class projects</title>
+<meta name="description" content="USSD, SMS and file storage for every class project, with one app ID and secret.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Figtree:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=VT323&display=swap" rel="stylesheet">
@@ -30,7 +30,7 @@
       <ul class="kit reveal" aria-label="What's in the toolkit">
         <li><span class="kit-name">USSD</span><span class="kit-code" data-code>*920*260#</span></li>
         <li><span class="kit-name">SMS</span><span class="kit-val">to any Ghana number</span></li>
-        <li class="soon"><span class="kit-name">Storage</span><span class="kit-val">coming soon</span></li>
+        <li><span class="kit-name">Storage</span><span class="kit-val">files up to 10 MB</span></li>
       </ul>
       <p class="lede reveal">Plug your project in with one app ID and secret, and never touch our code.</p>
       <div class="actions reveal">
@@ -64,7 +64,7 @@
     <ol>
       <li><span class="num">01</span><h2>Build</h2><p><button type="button" class="link" data-copy-prompt>Copy the agent prompt</button> into your project, or read the <a href="#docs">docs</a>.</p></li>
       <li><span class="num">02</span><h2>Register</h2><p>Add your endpoint below and try it on the phone above.</p></li>
-      <li><span class="num">03</span><h2>Go live</h2><p><a href="https://github.com/ASU-MICS-2028/shared-api/issues">Open an issue</a>. Ask for a menu number, <a href="#sms">SMS</a>, or both.</p></li>
+      <li><span class="num">03</span><h2>Go live</h2><p><a href="https://github.com/ASU-MICS-2028/shared-api/issues">Open an issue</a>. Ask for a menu number, <a href="#sms">SMS</a>, <a href="#storage">storage</a>, or any mix.</p></li>
     </ol>
   </section>
 
@@ -146,6 +146,24 @@ X-App-Secret: &lt;your secret&gt;
         </tbody>
       </table>
       <p>Call it from your backend only, never from a browser or app, so the secret stays private. Don't send SMS for <code>simulated</code> sessions.</p>
+    </details>
+
+    <details class="doc" id="storage">
+      <summary><span class="tag">Storage</span>Store files</summary>
+      <p>Ask for storage in your go-live issue. Your app gets its own private space, up to 100 MB, with files up to 10 MB. Call these from your backend with <code>X-App-Secret</code>:</p>
+<pre><code>PUT    /api/apps/&lt;app_id&gt;/files/receipts/r1.pdf   (the file is the request body)
+GET    /api/apps/&lt;app_id&gt;/files                    (list, with space used)
+GET    /api/apps/&lt;app_id&gt;/files/receipts/r1.pdf   (a download link)
+DELETE /api/apps/&lt;app_id&gt;/files/receipts/r1.pdf</code></pre>
+      <p>Set <code>Content-Type</code> on upload. The download link works for 15 minutes, so you can hand it straight to a browser or app. Uploading to a name that exists replaces the file. Names use letters, digits, <code>.</code> <code>_</code> <code>-</code>, and <code>/</code> for folders.</p>
+      <table>
+        <thead><tr><th>Status</th><th>Means</th></tr></thead>
+        <tbody>
+          <tr><td><code>403</code></td><td>Storage isn't switched on for your app yet.</td></tr>
+          <tr><td><code>413</code></td><td>The file is over 10 MB.</td></tr>
+          <tr><td><code>507</code></td><td>It would take you over your 100 MB.</td></tr>
+        </tbody>
+      </table>
     </details>
   </section>
 

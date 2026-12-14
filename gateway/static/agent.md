@@ -78,6 +78,17 @@ Content-Type: application/json
 - Status codes: 403 means SMS isn't switched on for the app yet, 429 means the daily limit is used up, and 502 means the provider rejected it. Handle these without crashing.
 - Never send SMS for `simulated: true` requests, and never send it inside the 4-second USSD reply. Send it afterwards, for example in a background task.
 
+## Storing files (only if this project needs it)
+
+Once the gateway admin switches storage on for our app, we get a private space of 100 MB (files up to 10 MB). From the backend, with the same `X-App-Secret` header:
+
+- `PUT https://kit.mesorablocks.online/api/apps/<app_id>/files/<name>` with the file as the raw body and its `Content-Type`. Uploading to an existing name replaces it.
+- `GET .../files` lists files with `used_bytes` and `quota_bytes`.
+- `GET .../files/<name>` returns `{"url": ..., "expires_in": 900}`, a download link valid for 15 minutes that a browser or app can open directly.
+- `DELETE .../files/<name>` deletes it.
+
+Names use letters, digits, `.`, `_`, `-`, and `/` for folders. Status codes: 403 storage not switched on, 413 file over 10 MB, 507 over quota.
+
 ## Tests
 
 Add tests for:
