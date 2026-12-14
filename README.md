@@ -2,7 +2,7 @@
 
 One USSD short code (`*920*260#`, through Nalo) shared by several class projects. People dial it and see a menu of team apps. When they pick one, the gateway passes the rest of the session to that team's own endpoint.
 
-**Teams: start at https://ussd.mesorablocks.online.** The portal has the full docs. You register your endpoint there, test it in the simulator, and change it later. You don't need to touch this repo.
+**Teams: start at https://kit.mesorablocks.online.** The portal has the full docs. You register your endpoint there, test it in the simulator, and change it later. You don't need to touch this repo.
 
 1. Register your endpoint. You get an app ID and a secret. Your app starts in *sandbox*, which only the simulator can reach.
 2. Test it in the simulator with your app ID.

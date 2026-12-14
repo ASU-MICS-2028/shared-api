@@ -1,6 +1,6 @@
 # Task: connect this project to the shared USSD code *920*260#
 
-Add a USSD endpoint to this project so people can reach it by dialling the class's shared USSD code `*920*260#`. A gateway at https://ussd.mesorablocks.online shows a menu of class projects. When someone picks ours, the gateway forwards each screen of the session to our endpoint. We never talk to the USSD provider directly.
+Add a USSD endpoint to this project so people can reach it by dialling the class's shared USSD code `*920*260#`. A gateway at https://kit.mesorablocks.online shows a menu of class projects. When someone picks ours, the gateway forwards each screen of the session to our endpoint. We never talk to the USSD provider directly.
 
 ## Build
 
@@ -66,7 +66,7 @@ def is_from_gateway(secret: bytes, timestamp: str, signature: str, raw_body: byt
 Once the gateway admin switches SMS on for our app (ask for it in the go-live issue), the gateway can send SMS for us. Call it from the backend only, never from a browser or app:
 
 ```
-POST https://ussd.mesorablocks.online/api/apps/<app_id>/sms
+POST https://kit.mesorablocks.online/api/apps/<app_id>/sms
 X-App-Secret: <the same secret as USSD_GATEWAY_SECRET>
 Content-Type: application/json
 
@@ -91,9 +91,9 @@ Add tests for:
 ## After the code is done, tell the human to
 
 1. Deploy the backend so the endpoint is on public HTTPS.
-2. Register it at https://ussd.mesorablocks.online/#register with format `gateway`, then save the app ID and the secret. The secret is shown only once.
+2. Register it at https://kit.mesorablocks.online/#register with format `gateway`, then save the app ID and the secret. The secret is shown only once.
 3. Set `USSD_GATEWAY_SECRET` to that secret in the deployed environment.
-4. Test it in the simulator at https://ussd.mesorablocks.online, entering the app ID.
+4. Test it in the simulator at https://kit.mesorablocks.online, entering the app ID.
 5. Ask for the app to be put live, so it gets a number on the `*920*260#` menu, by opening an issue at https://github.com/ASU-MICS-2028/shared-api/issues.
 
-Full reference: https://ussd.mesorablocks.online/#docs
+Full reference: https://kit.mesorablocks.online/#docs
