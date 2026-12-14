@@ -15,10 +15,8 @@
 <header class="bar">
   <a class="mark" href="#top" aria-label="Shared USSD, home"><span class="star" aria-hidden="true">✱</span> shared ussd</a>
   <nav aria-label="Sections">
-    <a href="#agent">Agent prompt</a>
     <a href="#register">Register</a>
     <a href="#docs">Docs</a>
-    <a href="#sms">SMS</a>
     <a href="#manage">Manage</a>
   </nav>
 </header>
@@ -30,7 +28,7 @@
       <p class="eyebrow reveal">Shared USSD for class projects</p>
       <h1 class="reveal">One code.<br><em>Every project.</em></h1>
       <p class="dial reveal" aria-label="Short code"><span data-code>*920*260#</span><span class="caret" aria-hidden="true"></span></p>
-      <p class="lede reveal">People dial it, pick your project, and the session goes to your app. You plug in your own endpoint and never touch our code, and you can text your users too.</p>
+      <p class="lede reveal">People dial it, pick your project, and the session goes to your app.</p>
       <div class="actions reveal">
         <a class="btn btn-ink" href="#register">Connect your app</a>
         <button type="button" class="btn btn-ghost" data-copy-prompt>Copy agent prompt</button>
@@ -60,32 +58,16 @@
 
   <section class="steps" aria-label="How it works">
     <ol>
-      <li><span class="num">01</span><h2>Register</h2><p>Add your endpoint. You get an app ID and a secret.</p></li>
-      <li><span class="num">02</span><h2>Test</h2><p>Dial it in the simulator above while it's in sandbox.</p></li>
-      <li><span class="num">03</span><h2>Go live</h2><p>Once we approve it, you get a number on the menu, and on <span data-direct>*920*260*N#</span>.</p></li>
-      <li><span class="num">04</span><h2>Send SMS</h2><p>Ask us to switch it on, then text your users, up to 50 a day. <a href="#sms">How</a></p></li>
+      <li><span class="num">01</span><h2>Build</h2><p><button type="button" class="link" data-copy-prompt>Copy the agent prompt</button> into your project, or read the <a href="#docs">docs</a>.</p></li>
+      <li><span class="num">02</span><h2>Register</h2><p>Add your endpoint below and try it on the phone above.</p></li>
+      <li><span class="num">03</span><h2>Go live</h2><p><a href="https://github.com/ASU-MICS-2028/shared-api/issues">Open an issue</a>. We add you to the menu, and turn on <a href="#sms">SMS</a> if you ask.</p></li>
     </ol>
-  </section>
-
-  <section id="agent" class="block">
-    <div class="block-head">
-      <h2>Let your agent build it</h2>
-      <p>Paste this into Claude Code, Cursor or Copilot, inside your project. It has everything needed to build and test the endpoint.</p>
-    </div>
-    <div class="prompt">
-      <div class="prompt-bar">
-        <span>agent.md</span>
-        <button type="button" class="btn btn-coral btn-sm" data-copy-prompt>Copy prompt</button>
-      </div>
-      <pre id="prompt-text" tabindex="0">Loading…</pre>
-    </div>
-    <p class="hint">Agents that can browse can read it directly: <a href="/agent.md"><code>ussd.mesorablocks.online/agent.md</code></a></p>
   </section>
 
   <section id="register" class="block split">
     <div class="block-head">
       <h2>Register your app</h2>
-      <p>It starts in sandbox, so only the simulator can reach it until it's put live.</p>
+      <p>It starts in sandbox: only the simulator reaches it until we put it live.</p>
     </div>
     <div>
       <form id="reg-form" class="form">
@@ -100,6 +82,7 @@
             <option value="nalo">nalo (existing endpoint)</option>
           </select>
         </label>
+        <p class="hint">Already have an Africa's Talking or Nalo endpoint? Pick its format and keep it as it is.</p>
         <button type="submit" class="btn btn-ink">Register</button>
         <p class="error" id="reg-error" role="alert"></p>
       </form>
@@ -111,29 +94,39 @@
           <div><dt>Secret</dt><dd><code id="reg-secret" class="secret"></code><button type="button" class="btn btn-ghost btn-sm" id="reg-copy">Copy</button></dd></div>
         </dl>
         <p>Set it as <code>USSD_GATEWAY_SECRET</code> in your backend, then <a href="#top" id="reg-try">try it on the phone ↑</a></p>
-        <p>Need SMS? Ask for it when you ask to go live. The same app ID and secret <a href="#sms">send SMS</a>.</p>
       </div>
     </div>
   </section>
 
   <section id="docs" class="block">
     <div class="block-head">
-      <h2>Reference</h2>
-      <p>The short version is in the agent prompt. The details are here.</p>
+      <h2>Docs</h2>
+      <p>The agent prompt has all of this. <a href="/agent.md">Read it</a>.</p>
     </div>
 
     <details class="doc" open>
       <summary>Request and reply</summary>
-      <p>For each screen we <code>POST</code> JSON to your URL. <code>path</code> holds everything typed since your app was chosen, and is <code>[]</code> on your first screen.</p>
+      <p>For each screen we <code>POST</code> JSON to your URL. <code>path</code> is everything typed since your app was chosen, <code>[]</code> on your first screen.</p>
 <pre><code>{ "session_id": "nalo:8f2c…", "phone": "233201234567", "network": "MTN",
   "input": "2", "path": ["1", "2"], "simulated": false }</code></pre>
-      <p>Reply with:</p>
+      <p>Reply within <strong>4 seconds</strong>, in under <strong>160 characters</strong>:</p>
 <pre><code>{ "message": "1. Brakes\n2. Battery", "end": false }</code></pre>
+      <p>Your URL must be public https. <code>simulated: true</code> means the phone number may be fake, so do nothing real for it.</p>
+    </details>
+
+    <details class="doc">
+      <summary>Verify it's really us</summary>
+      <p><code>X-USSD-Signature</code> = hex HMAC-SHA256 of <code>X-USSD-Timestamp + "." + raw body</code>, made with your secret. Reject the request if it doesn't match or is more than 5 minutes old.</p>
+<pre><code>def is_from_gateway(secret, timestamp, signature, raw_body):
+    if abs(time.time() - int(timestamp)) > 300:
+        return False
+    expected = hmac.new(secret, timestamp.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)</code></pre>
     </details>
 
     <details class="doc" id="sms">
       <summary>Send an SMS</summary>
-      <p>SMS is switched on per app, separately from the menu, so you can use it with or without a USSD menu. Ask for it in your go-live issue. Once it's on, call this from your backend with your app ID and secret. Ghana numbers only, up to 459 characters, and 50 SMS per app per day.</p>
+      <p>Ask for SMS in your go-live issue; you don't need a menu slot for it. Once it's on, call this from your backend with your app ID and secret. Ghana numbers only, up to 459 characters, and 50 SMS per app per day.</p>
 <pre><code>POST https://ussd.mesorablocks.online/api/apps/&lt;app_id&gt;/sms
 X-App-Secret: &lt;your secret&gt;
 
@@ -149,39 +142,6 @@ X-App-Secret: &lt;your secret&gt;
         </tbody>
       </table>
       <p>Call it from your backend only, never from a browser or app, so the secret stays private. Don't send SMS for <code>simulated</code> sessions.</p>
-    </details>
-
-    <details class="doc">
-      <summary>Already have a USSD endpoint?</summary>
-      <p>Keep it and pick its format when you register. Your endpoint only sees input typed after your app was chosen.</p>
-      <table>
-        <thead><tr><th>Format</th><th>You receive</th><th>You reply</th></tr></thead>
-        <tbody>
-          <tr><td><code>africastalking</code></td><td>form post · <code>text</code> such as <code>1*2</code></td><td><code>CON …</code> or <code>END …</code></td></tr>
-          <tr><td><code>nalo</code></td><td><code>USERDATA</code>, <code>MSGTYPE</code></td><td><code>{"MSG", "MSGTYPE"}</code></td></tr>
-        </tbody>
-      </table>
-    </details>
-
-    <details class="doc">
-      <summary>Verify it's really us</summary>
-      <p><code>X-USSD-Signature</code> = hex HMAC-SHA256 of <code>X-USSD-Timestamp + "." + raw body</code>, made with your secret. Reject the request if it doesn't match or is more than 5 minutes old.</p>
-<pre><code>def is_from_gateway(secret, timestamp, signature, raw_body):
-    if abs(time.time() - int(timestamp)) > 300:
-        return False
-    expected = hmac.new(secret, timestamp.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, signature)</code></pre>
-    </details>
-
-    <details class="doc">
-      <summary>Rules</summary>
-      <ul>
-        <li>Reply within <strong>4 seconds</strong>, or the user sees "not available".</li>
-        <li>Keep messages under <strong>160 characters</strong>.</li>
-        <li>Sessions expire after about <strong>3 minutes</strong> without input.</li>
-        <li>URLs must be <strong>public https</strong>. To test a laptop server, use a tunnel such as <code>cloudflared</code> or <code>ngrok</code>.</li>
-        <li><code>simulated: true</code> means the phone number could be fake, so trigger no real side effects.</li>
-      </ul>
     </details>
   </section>
 

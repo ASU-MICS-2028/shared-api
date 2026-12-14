@@ -41,7 +41,6 @@ api("/api/info").then(({ service_code }) => {
 let prompt = "";
 fetch("/agent.md").then((r) => r.text()).then((t) => {
   prompt = t;
-  $("prompt-text").textContent = t;
 });
 document.querySelectorAll("[data-copy-prompt]").forEach((b) => {
   b.onclick = () => (prompt ? copy(prompt, "Agent prompt") : toast("Still loading, try again"));

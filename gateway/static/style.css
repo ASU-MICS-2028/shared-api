@@ -140,14 +140,15 @@ h1 em { color: var(--coral); }
 /* ---------- steps ---------- */
 .steps ol {
   list-style: none; margin: 0; padding: 36px 0;
-  display: grid; grid-template-columns: repeat(4, 1fr); gap: 32px;
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 32px;
   border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
 }
 .steps .num { font: 500 13px var(--mono); color: var(--coral); }
 .steps h2 { font: 400 32px/1.1 var(--serif); margin: 6px 0 6px; }
 .steps p { margin: 0; color: var(--muted); }
 .steps [data-direct] { font-family: var(--mono); font-size: .9em; color: var(--ink); }
-.steps p a { color: var(--coral); }
+.steps p a, .link { color: var(--coral); }
+.link { font: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- blocks ---------- */
 .block { padding: 96px 0 0; }
@@ -156,18 +157,6 @@ h1 em { color: var(--coral); }
 .block-head p { margin: 0; color: var(--muted); font-size: 17px; }
 .split { display: grid; grid-template-columns: 1fr 1.2fr; gap: clamp(32px, 6vw, 96px); align-items: start; }
 .hint { color: var(--muted); font-size: 14px; }
-
-/* ---------- prompt ---------- */
-.prompt { background: var(--ink); border-radius: var(--radius); overflow: hidden; box-shadow: 0 30px 50px -35px rgba(21, 35, 28, .8); }
-.prompt-bar {
-  display: flex; justify-content: space-between; align-items: center;
-  padding: 12px 14px 12px 20px; border-bottom: 1px solid #2a3a31;
-  font: 13px var(--mono); color: #93a399;
-}
-.prompt pre {
-  margin: 0; padding: 22px 24px; max-height: 380px; overflow: auto;
-  font: 13px/1.65 var(--mono); color: #dfe7de; white-space: pre-wrap;
-}
 
 /* ---------- forms ---------- */
 .form { display: grid; gap: 16px; }
@@ -240,7 +229,6 @@ th, td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); vertic
 }
 
 /* ---------- small screens ---------- */
-@media (max-width: 1100px) { .steps ol { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 860px) {
   .hero, .split { grid-template-columns: 1fr; }
   .hero { min-height: 0; padding-top: 24px; }
