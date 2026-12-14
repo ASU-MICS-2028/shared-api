@@ -152,6 +152,16 @@
     </details>
 
     <details class="doc">
+      <summary>Send an SMS</summary>
+      <p>Call this from your backend with your app ID and secret. Ghana numbers only, up to 459 characters, and 50 SMS per app per day.</p>
+<pre><code>POST /api/apps/&lt;app_id&gt;/sms
+X-App-Secret: &lt;your secret&gt;
+
+{ "to": "0241234567", "message": "Your booking is confirmed." }</code></pre>
+      <p>You get back <code>{"sent": true, "job_id": "…", "remaining_today": 49}</code>. <code>429</code> means you've hit today's limit. Don't send SMS for <code>simulated</code> sessions.</p>
+    </details>
+
+    <details class="doc">
       <summary>Rules</summary>
       <ul>
         <li>Reply within <strong>4 seconds</strong>, or the user sees "not available".</li>

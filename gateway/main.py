@@ -11,6 +11,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -39,6 +40,10 @@ ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 DEBUG_NALO = os.environ.get("DEBUG_NALO", "0") == "1"
 ALLOW_PRIVATE_URLS = os.environ.get("ALLOW_PRIVATE_URLS", "0") == "1"  # local dev and tests only
 FORMATS = ("gateway", "africastalking", "nalo")
+NALO_SMS_URL = "https://sms.nalosolutions.com/smsbackend/Resl_Nalo/send-message/"
+NALO_SMS_API_KEY = os.environ.get("NALO_SMS_API_KEY", "")
+NALO_SMS_SENDER_ID = os.environ.get("NALO_SMS_SENDER_ID", "")
+SMS_DAILY_LIMIT = int(os.environ.get("SMS_DAILY_LIMIT", "50"))  # per app, it's our Nalo credit
 
 db = sqlite3.connect(DB_PATH, isolation_level=None, check_same_thread=False)
 db.row_factory = sqlite3.Row
@@ -48,6 +53,8 @@ db.execute(
         url text not null, format text not null, secret text not null,
         option text unique, status text not null default 'sandbox', created_at text not null)"""
 )
+db.execute("create table if not exists sms(app_id text not null, msisdn text not null, ok integer not null,"
+           " job_id text, created_at text not null)")
 
 # ponytail: in-memory sessions, one process only; move to Redis if we ever run replicas
 sessions: dict[str, dict] = {}
@@ -340,6 +347,50 @@ async def admin_status(app_id: str, status: str, authorization: str = Header("")
         raise HTTPException(404)
     db.execute("update apps set status = ?, option = null where id = ?", (status, app_id))
     return public(get_app(app_id))
+
+
+# ---------- SMS (Nalo) ----------
+
+class SmsIn(BaseModel):
+    to: str = Field(max_length=20)
+    message: str = Field(min_length=1, max_length=459)  # 3 SMS parts
+
+
+def to_msisdn(number: str) -> str:
+    """0241234567 / +233 24 123 4567 -> 233241234567."""
+    n = re.sub(r"\D", "", number)
+    return "233" + n[1:] if n.startswith("0") else n
+
+
+@app.post("/api/apps/{app_id}/sms")
+async def send_sms(app_id: str, body: SmsIn, x_app_secret: str = Header()):
+    a = owned(app_id, x_app_secret)
+    if a["status"] == "disabled":
+        raise HTTPException(403, "App is disabled")
+    msisdn = to_msisdn(body.to)
+    if not re.fullmatch(r"233\d{9}", msisdn):
+        raise HTTPException(422, "to must be a Ghana number, e.g. 0241234567 or 233241234567")
+    if not NALO_SMS_API_KEY or not NALO_SMS_SENDER_ID:
+        raise HTTPException(503, "SMS is not set up on the gateway")
+    today = datetime.now(UTC).date().isoformat()
+    sent = db.execute("select count(*) from sms where app_id = ? and ok = 1 and created_at >= ?",
+                      (app_id, today)).fetchone()[0]
+    if sent >= SMS_DAILY_LIMIT:
+        raise HTTPException(429, f"Daily limit of {SMS_DAILY_LIMIT} SMS reached")
+    # ponytail: count-then-send isn't atomic, so parallel calls can overshoot the limit by a few
+    try:
+        r = await client.post(NALO_SMS_URL, json={"key": NALO_SMS_API_KEY, "msisdn": msisdn,
+                                                  "message": body.message, "sender_id": NALO_SMS_SENDER_ID})
+        data = r.json()
+    except (httpx.HTTPError, ValueError):
+        data = {}
+    ok = str(data.get("status")) == "1701"  # Nalo's success code; 1025 = out of credit, 1707 = bad sender
+    db.execute("insert into sms(app_id, msisdn, ok, job_id, created_at) values (?,?,?,?,?)",
+               (app_id, msisdn, int(ok), data.get("job_id"), datetime.now(UTC).isoformat(timespec="seconds")))
+    if not ok:
+        log.warning("sms for app %s failed: nalo status %r", app_id, data.get("status"))
+        raise HTTPException(502, "SMS provider rejected the message")
+    return {"sent": True, "job_id": data.get("job_id"), "remaining_today": SMS_DAILY_LIMIT - sent - 1}
 
 
 # ---------- pages ----------

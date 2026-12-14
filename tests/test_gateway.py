@@ -10,6 +10,7 @@ import pytest
 os.environ.update(
     DB_PATH=str(Path(tempfile.mkdtemp()) / "test.db"), ALLOW_PRIVATE_URLS="1",
     SERVICE_CODE="*920*260#", NALO_PATH_TOKEN="tok", ADMIN_TOKEN="adm",
+    NALO_SMS_API_KEY="key", NALO_SMS_SENDER_ID="Class", SMS_DAILY_LIMIT="2",
 )
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -27,6 +28,9 @@ def fake_app(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text="END Done" if form["text"] == "1*2" else f"CON at={form['text']}")
     body = json.loads(request.content)
     calls.append((request, body))
+    if request.url.host == "sms.nalosolutions.com":
+        bad = body["message"] == "fail"
+        return httpx.Response(200, json={"status": "1025" if bad else "1701", "job_id": "J1"})
     if request.url.host == "down":
         return httpx.Response(500)
     if request.url.host == "nalo":
@@ -53,6 +57,7 @@ def register(name, host, fmt="gateway", option=None):
 @pytest.fixture(autouse=True)
 def reset():
     main.db.execute("delete from apps")
+    main.db.execute("delete from sms")
     main.sessions.clear()
     calls.clear()
     global AC, AT, NL, DOWN, SANDBOX
@@ -179,3 +184,26 @@ def test_pages_and_agent_prompt():
     r = c.get("/agent.md")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
     assert "X-USSD-Signature" in r.text
+
+
+def sms(app, to="024 123 4567", message="Your code is 1234", secret=None):
+    return c.post(f"/api/apps/{app['id']}/sms", json={"to": to, "message": message},
+                  headers={"X-App-Secret": secret or app["secret"]})
+
+
+def test_sms_sends_through_nalo_with_daily_limit():
+    r = sms(AC)
+    assert r.status_code == 200 and r.json() == {"sent": True, "job_id": "J1", "remaining_today": 1}
+    assert calls[-1][1] == {"key": "key", "msisdn": "233241234567", "message": "Your code is 1234", "sender_id": "Class"}
+    assert sms(AC, message="fail").status_code == 502  # failed sends don't count
+    assert sms(AC, to="+233241234567").status_code == 200
+    assert sms(AC).status_code == 429
+    assert sms(AT).status_code == 200  # limit is per app
+
+
+def test_sms_needs_secret_ghana_number_and_enabled_app():
+    assert sms(AC, secret="wrong").status_code == 404
+    assert sms(AC, to="+44 7700 900123").status_code == 422
+    c.post(f"/api/admin/apps/{AC['id']}/disabled", headers=ADMIN)
+    assert sms(AC).status_code == 403
+    assert not any(r.url.host == "sms.nalosolutions.com" for r, _ in calls)
