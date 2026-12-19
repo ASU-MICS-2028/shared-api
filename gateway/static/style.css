@@ -162,8 +162,6 @@ h1 em { color: var(--coral); }
 
 /* ---------- forms ---------- */
 .form { display: grid; gap: 16px; }
-.form-row { grid-template-columns: 1fr 1fr auto; align-items: end; }
-.form-row .error { grid-column: 1 / -1; }
 label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
 input, select {
   font: 16px var(--sans); color: var(--ink);
@@ -173,6 +171,15 @@ input, select {
 input:hover, select:hover { border-color: #c5baa3; }
 input:not(.reply):focus, select:focus { outline: none; border-color: var(--ink); background: #fff; }
 .form .btn { justify-self: start; }
+.app-list { display: grid; gap: 24px; margin-bottom: 24px; }
+.app-list:empty { margin: 0; }
+.app-list .card-title, .app-list dl { margin: 0; }
+fieldset { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 14px 0 0; display: grid; gap: 14px; min-width: 0; }
+fieldset .hint { margin: 0; }
+legend { font-size: 13px; color: var(--muted); padding: 0 10px 0 0; }
+.check { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 400; }
+.check input { width: 18px; height: 18px; accent-color: var(--ink); }
+[hidden] { display: none !important; }
 .error { color: #b3261e; margin: 0; min-height: 1.4em; font-size: 14px; }
 .error.ok { color: #2e7d4f; }
 
@@ -235,17 +242,6 @@ th, td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); vertic
   .hero, .split { grid-template-columns: 1fr; }
   .hero { min-height: 0; padding-top: 24px; }
   .steps ol { grid-template-columns: 1fr; gap: 20px; }
-  .form-row { grid-template-columns: 1fr; }
-  .bar nav a:not([href="#register"]) { display: none; }
+    .bar nav a:not([href="#apps"]) { display: none; }
   .phone { transform: none; }
 }
-
-/* ---------- admin ---------- */
-.admin { padding: 48px 0; }
-.admin h1 { font-size: clamp(40px, 5vw, 64px); }
-.admin table { background: #fbf8f2; border-radius: var(--radius); }
-.admin td, .admin th { padding: 12px; }
-.admin td button { margin: 0 6px 6px 0; }
-.status-live { color: #2e7d4f; font-weight: 600; }
-.status-sandbox { color: var(--muted); }
-.status-disabled { color: #b3261e; }

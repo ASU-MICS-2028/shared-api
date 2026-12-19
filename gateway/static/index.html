@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shared toolkit · USSD, SMS and storage for class projects</title>
-<meta name="description" content="USSD, SMS and file storage for every class project, with one app ID and secret.">
+<title>Shared toolkit · USSD, SMS, storage and email for class projects</title>
+<meta name="description" content="USSD, SMS, file storage and email for every class project, with one app ID and secret.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Figtree:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=VT323&display=swap" rel="stylesheet">
@@ -15,9 +15,8 @@
 <header class="bar">
   <a class="mark" href="#top" aria-label="Shared toolkit, home"><span class="star" aria-hidden="true">✱</span> shared toolkit</a>
   <nav aria-label="Sections">
-    <a href="#register">Register</a>
+    <a href="#apps">Your apps</a>
     <a href="#docs">Docs</a>
-    <a href="#manage">Manage</a>
   </nav>
 </header>
 
@@ -31,10 +30,11 @@
         <li><span class="kit-name">USSD</span><span class="kit-code" data-code>*920*260#</span></li>
         <li><span class="kit-name">SMS</span><span class="kit-val">to any Ghana number</span></li>
         <li><span class="kit-name">Storage</span><span class="kit-val">files up to 10 MB</span></li>
+        <li><span class="kit-name">Email</span><span class="kit-val">HTML, from @asumics.online</span></li>
       </ul>
       <p class="lede reveal">Plug your project in with one app ID and secret, and never touch our code.</p>
       <div class="actions reveal">
-        <a class="btn btn-ink" href="#register">Connect your app</a>
+        <a class="btn btn-ink" href="#apps">Connect your app</a>
         <button type="button" class="btn btn-ghost" data-copy-prompt>Copy agent prompt</button>
       </div>
     </div>
@@ -62,23 +62,53 @@
 
   <section class="steps" aria-label="How it works">
     <ol>
-      <li><span class="num">01</span><h2>Build</h2><p><button type="button" class="link" data-copy-prompt>Copy the agent prompt</button> into your project, or read the <a href="#docs">docs</a>.</p></li>
-      <li><span class="num">02</span><h2>Register</h2><p>Add your endpoint below and try it on the phone above.</p></li>
-      <li><span class="num">03</span><h2>Go live</h2><p><a href="https://github.com/ASU-MICS-2028/shared-api/issues">Open an issue</a>. Ask for a menu number, <a href="#sms">SMS</a>, <a href="#storage">storage</a>, or any mix.</p></li>
+      <li><span class="num">01</span><h2>Sign in</h2><p>Enter your email <a href="#apps">below</a> and type in the code we send you.</p></li>
+      <li><span class="num">02</span><h2>Set it up</h2><p>Name your app and tick what it uses. You get an app ID and a secret.</p></li>
+      <li><span class="num">03</span><h2>Build</h2><p><button type="button" class="link" data-copy-prompt>Copy the agent prompt</button> into your project, or read the <a href="#docs">docs</a>.</p></li>
     </ol>
   </section>
 
-  <section id="register" class="block split">
+  <section id="apps" class="block split">
     <div class="block-head">
-      <h2>Register your app</h2>
-      <p>One app ID and secret for every tool. It starts in sandbox until we put it live.</p>
+      <h2>Your apps</h2>
+      <p id="apps-lede">Everyone in the class has access. Sign in with your Ashesi email.</p>
+      <p id="who" hidden>Signed in as <strong id="who-email"></strong>. <button type="button" class="link" id="logout">Sign out</button></p>
     </div>
     <div>
-      <form id="reg-form" class="form">
-        <label>Name on the menu <input name="name" required minlength="2" maxlength="24" placeholder="Air Quality Watch"></label>
-        <label>Team <input name="team" required minlength="2" maxlength="60" placeholder="Group 4"></label>
-        <label>Contact <input name="contact" required minlength="3" maxlength="100" placeholder="email or phone"></label>
-        <label>Endpoint URL <input name="url" type="url" required maxlength="300" placeholder="https://your-backend.com/ussd"></label>
+      <form id="login-form" class="form" hidden>
+        <label>Email <input name="email" type="email" required maxlength="254" autocomplete="email"></label>
+        <button type="submit" class="btn btn-ink">Email me a code</button>
+        <p class="error" role="alert"></p>
+      </form>
+      <form id="code-form" class="form" hidden>
+        <p class="hint">If <strong id="code-email"></strong> is on the class list, a 6-digit code is on its way. It works for 10 minutes. Check spam too.</p>
+        <label>Code <input name="code" required inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
+        <button type="submit" class="btn btn-ink">Sign in</button>
+        <p class="hint">Nothing after a minute? <button type="button" class="link" id="code-back">Ask for another code</button></p>
+        <p class="error" role="alert"></p>
+      </form>
+      <div id="app-list" class="app-list"></div>
+      <button type="button" class="btn btn-ghost" id="new-app" hidden>Add an app</button>
+    </div>
+  </section>
+
+  <template id="app-form">
+    <form class="form card">
+      <p class="card-title"></p>
+      <dl hidden>
+        <div><dt>App ID</dt><dd><code data-id></code><button type="button" class="btn btn-ghost btn-sm" data-copy-id>Copy</button></dd></div>
+        <div><dt>Secret</dt><dd><code>••••••••••••</code><button type="button" class="btn btn-ghost btn-sm" data-copy-secret>Copy</button></dd></div>
+      </dl>
+      <label>Name <input name="name" required minlength="2" maxlength="24" placeholder="Air Quality Watch"></label>
+      <fieldset>
+        <legend>What it uses</legend>
+        <label class="check"><input type="checkbox" name="sms"> SMS</label>
+        <label class="check"><input type="checkbox" name="storage"> Storage</label>
+        <label class="check"><input type="checkbox" name="email"> Email</label>
+      </fieldset>
+      <fieldset>
+        <legend>USSD (leave empty if you don't need it)</legend>
+        <label>Endpoint URL <input name="url" type="url" maxlength="300" placeholder="https://your-backend.com/ussd"></label>
         <label>Format
           <select name="format">
             <option value="gateway">gateway (new endpoint)</option>
@@ -86,21 +116,13 @@
             <option value="nalo">nalo (existing endpoint)</option>
           </select>
         </label>
-        <p class="hint">Already have an Africa's Talking or Nalo endpoint? Pick its format and keep it as it is.</p>
-        <button type="submit" class="btn btn-ink">Register</button>
-        <p class="error" id="reg-error" role="alert"></p>
-      </form>
-      <div id="reg-done" class="card" hidden>
-        <p class="card-title">You're in sandbox.</p>
-        <p class="warn">Save the secret now. It's shown only once.</p>
-        <dl>
-          <div><dt>App ID</dt><dd><code id="reg-id"></code></dd></div>
-          <div><dt>Secret</dt><dd><code id="reg-secret" class="secret"></code><button type="button" class="btn btn-ghost btn-sm" id="reg-copy">Copy</button></dd></div>
-        </dl>
-        <p>Set it as <code>USSD_GATEWAY_SECRET</code> in your backend, then <a href="#top" id="reg-try">try it on the phone ↑</a></p>
-      </div>
-    </div>
-  </section>
+        <label>Menu number <input name="option" type="number" min="0" max="99" step="1" placeholder="Empty = simulator only"></label>
+        <p class="hint">Test on the phone above first. With a number, anyone who dials <span data-code>*920*260#</span> sees your app. <span data-taken></span></p>
+      </fieldset>
+      <button type="submit" class="btn btn-ink">Save</button>
+      <p class="error" role="alert"></p>
+    </form>
+  </template>
 
   <section id="docs" class="block">
     <div class="block-head">
@@ -130,8 +152,8 @@
 
     <details class="doc" id="sms">
       <summary><span class="tag">SMS</span>Send a message</summary>
-      <p>Ask for SMS in your go-live issue; you don't need a menu slot for it. Once it's on, call this from your backend with your app ID and secret. Ghana numbers only, up to 459 characters, and 50 SMS per app per day.</p>
-<pre><code>POST https://kit.mesorablocks.online/api/apps/&lt;app_id&gt;/sms
+      <p>Tick SMS on <a href="#apps">your app</a>; you don't need a menu number for it. Then call this from your backend with your app ID and secret. Ghana numbers only, up to 459 characters, and 50 SMS per app per day.</p>
+<pre><code>POST https://kit.asumics.online/api/apps/&lt;app_id&gt;/sms
 X-App-Secret: &lt;your secret&gt;
 
 { "to": "0241234567", "message": "Your booking is confirmed." }</code></pre>
@@ -139,7 +161,7 @@ X-App-Secret: &lt;your secret&gt;
       <table>
         <thead><tr><th>Status</th><th>Means</th></tr></thead>
         <tbody>
-          <tr><td><code>403</code></td><td>SMS isn't switched on for your app yet, or the app is disabled.</td></tr>
+          <tr><td><code>403</code></td><td>SMS isn't switched on for your app.</td></tr>
           <tr><td><code>422</code></td><td>Not a Ghana number, or the message is empty or too long.</td></tr>
           <tr><td><code>429</code></td><td>You've sent today's 50. It resets at midnight UTC.</td></tr>
           <tr><td><code>502</code></td><td>The SMS provider rejected it. It doesn't count towards your limit.</td></tr>
@@ -150,7 +172,7 @@ X-App-Secret: &lt;your secret&gt;
 
     <details class="doc" id="storage">
       <summary><span class="tag">Storage</span>Store files</summary>
-      <p>Ask for storage in your go-live issue. Your app gets its own private space, up to 100 MB, with files up to 10 MB. Call these from your backend with <code>X-App-Secret</code>:</p>
+      <p>Tick Storage on <a href="#apps">your app</a>. It gets its own private space, up to 100 MB, with files up to 10 MB. Call these from your backend with <code>X-App-Secret</code>:</p>
 <pre><code>PUT    /api/apps/&lt;app_id&gt;/files/receipts/r1.pdf   (the file is the request body)
 GET    /api/apps/&lt;app_id&gt;/files                    (list, with space used)
 GET    /api/apps/&lt;app_id&gt;/files/receipts/r1.pdf   (a download link)
@@ -159,41 +181,40 @@ DELETE /api/apps/&lt;app_id&gt;/files/receipts/r1.pdf</code></pre>
       <table>
         <thead><tr><th>Status</th><th>Means</th></tr></thead>
         <tbody>
-          <tr><td><code>403</code></td><td>Storage isn't switched on for your app yet.</td></tr>
+          <tr><td><code>403</code></td><td>Storage isn't switched on for your app.</td></tr>
           <tr><td><code>413</code></td><td>The file is over 10 MB.</td></tr>
           <tr><td><code>507</code></td><td>It would take you over your 100 MB.</td></tr>
         </tbody>
       </table>
     </details>
-  </section>
 
-  <section id="manage" class="block split">
-    <div class="block-head">
-      <h2>Manage your app</h2>
-      <p>Change your URL, format or name.</p>
-    </div>
-    <div>
-      <form id="load-form" class="form form-row">
-        <label>App ID <input name="id" required autocomplete="off"></label>
-        <label>Secret <input name="secret" type="password" required autocomplete="off"></label>
-        <button type="submit" class="btn btn-ink">Open</button>
-        <p class="error" id="load-error" role="alert"></p>
-      </form>
-      <form id="edit-form" class="form" hidden>
-        <p class="status">Status: <strong id="edit-status"></strong></p>
-        <label>Name <input name="name" required minlength="2" maxlength="24"></label>
-        <label>Endpoint URL <input name="url" type="url" required maxlength="300"></label>
-        <label>Format
-          <select name="format">
-            <option value="gateway">gateway</option>
-            <option value="africastalking">africastalking</option>
-            <option value="nalo">nalo</option>
-          </select>
-        </label>
-        <button type="submit" class="btn btn-ink">Save</button>
-        <p class="error" id="edit-error" role="alert"></p>
-      </form>
-    </div>
+    <details class="doc" id="email">
+      <summary><span class="tag">Email</span>Send an email</summary>
+      <p>Tick Email on <a href="#apps">your app</a>, then send HTML email from any address ending in <code>@asumics.online</code>, with your own sender name. Up to 10 recipients per email and 100 recipients per app per day.</p>
+<pre><code>POST https://kit.asumics.online/api/apps/&lt;app_id&gt;/email
+X-App-Secret: &lt;your secret&gt;
+
+{
+  "to": "ama@example.com",
+  "subject": "Your receipt for order 1042",
+  "html": "&lt;p&gt;Thanks, Ama. We have your order.&lt;/p&gt;",
+  "text": "Thanks, Ama. We have your order.",
+  "from_name": "AutoCare",
+  "from_email": "receipts@asumics.online"
+}</code></pre>
+      <p><code>to</code> can be one address or a list. <code>text</code>, <code>from_name</code> and <code>from_email</code> are optional: without them the email comes from your app's name at <code>no-reply@asumics.online</code>. Retrying after a timeout? Send an <code>Idempotency-Key</code> header (say, your order ID) and a repeat won't send a second email.</p>
+      <p>You get back <code>{"sent": true, "id": "…", "recipients": [{"address": "ama@example.com", "status": "sent"}], "remaining_today": 99}</code>.</p>
+      <table>
+        <thead><tr><th>Status</th><th>Means</th></tr></thead>
+        <tbody>
+          <tr><td><code>403</code></td><td>Email isn't switched on for your app.</td></tr>
+          <tr><td><code>422</code></td><td>A bad address, a sender outside <code>@asumics.online</code>, or the provider refused it (the message says why).</td></tr>
+          <tr><td><code>429</code></td><td>You've used today's 100 recipients. It resets at midnight UTC.</td></tr>
+          <tr><td><code>502</code></td><td>The email provider failed. It doesn't count towards your limit.</td></tr>
+        </tbody>
+      </table>
+      <p>Call it from your backend only, so the secret stays private. Don't send email for <code>simulated</code> sessions.</p>
+    </details>
   </section>
 
 </main>
@@ -201,7 +222,7 @@ DELETE /api/apps/&lt;app_id&gt;/files/receipts/r1.pdf</code></pre>
 <footer class="foot">
   <span>✱ shared toolkit</span>
   <a href="https://github.com/ASU-MICS-2028/shared-api">Source</a>
-  <a href="https://github.com/ASU-MICS-2028/shared-api/issues">Ask to go live</a>
+  <a href="https://github.com/ASU-MICS-2028/shared-api/issues">Report a problem</a>
 </footer>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>

@@ -1,7 +1,7 @@
-"""Shared USSD gateway: one Nalo callback URL, many team apps behind a root menu.
+"""Shared toolkit: one USSD code, SMS, storage and email for every class project.
 
-Teams register their endpoint on the portal (sandbox), test it in the simulator,
-and an admin puts it live on the real menu. Apps live in SQLite; sessions in memory.
+Class members sign in on the portal with a code sent to their email, register their
+apps and switch on what they need. Apps live in SQLite; USSD sessions in memory.
 """
 
 import asyncio
@@ -21,8 +21,8 @@ from urllib.parse import urlencode, urlparse
 
 import boto3
 import httpx
-from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -31,13 +31,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(mess
 logging.getLogger("httpx").setLevel(logging.WARNING)  # don't log every app request URL
 
 HERE = Path(__file__).parent
-DB_PATH = os.environ.get("DB_PATH", "/data/gateway.db")
+DB_PATH = os.environ.get("DB_PATH", "/data/kit.db")
 APP_TIMEOUT = float(os.environ.get("APP_TIMEOUT_SECONDS", "4"))
 SESSION_TTL = 180  # Nalo drops idle sessions after ~3 minutes
 MENU_TITLE = os.environ.get("MENU_TITLE", "Choose a service")
 SERVICE_CODE = os.environ.get("SERVICE_CODE", "")  # e.g. *920*260#, enables *920*260*0# direct dial
 NALO_TOKEN = os.environ.get("NALO_PATH_TOKEN", "")
-ADMIN_TOKEN = os.environ.get("ADMIN_TOKEN", "")
 DEBUG_NALO = os.environ.get("DEBUG_NALO", "0") == "1"
 ALLOW_PRIVATE_URLS = os.environ.get("ALLOW_PRIVATE_URLS", "0") == "1"  # local dev and tests only
 FORMATS = ("gateway", "africastalking", "nalo")
@@ -51,21 +50,39 @@ R2_ACCESS_KEY_ID = os.environ.get("R2_ACCESS_KEY_ID", "")
 R2_SECRET_ACCESS_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "")
 STORAGE_QUOTA_MB = int(os.environ.get("STORAGE_QUOTA_MB", "100"))  # per app
 MAX_FILE_MB = 10
+VMS_API_URL = os.environ.get("VMS_API_URL", "https://vms-api.votex365.com/api/v1")
+VMS_API_KEY = os.environ.get("VMS_API_KEY", "")
+# Domains verified in VMS that apps may send from, e.g. "asumics.online"; the first is the default
+EMAIL_DOMAINS = [d.strip().lower() for d in os.environ.get("EMAIL_DOMAINS", "").split(",") if d.strip()]
+EMAIL_DAILY_LIMIT = int(os.environ.get("EMAIL_DAILY_LIMIT", "100"))  # recipients per app per day, it's our credit
+APPS_PER_MEMBER = 5  # the daily limits are per app, so this caps what one person can spend
+LOGIN_DAYS = 30
+
+
+def parse_members(text: str) -> dict[str, frozenset[str]]:
+    """One person per line (or per ';'), with any of their addresses: {address: all their addresses}."""
+    people = [frozenset(a.lower() for a in re.findall(r"[\w.%+-]+@[\w-]+(?:\.[\w-]+)+", line))
+              for line in re.split(r"\\n|[\n;]", text)]  # some hosts store a line break as a literal \\n
+    if any(len(person) > 4 for person in people):  # lost line breaks would let people see each other's secrets
+        log.error("CLASS_MEMBERS ignored: more than 4 addresses on one line. Put each person on their own line")
+        return {}
+    return {address: person for person in people for address in person}
+
+
+# The class list is personal data: it stays in the environment, never in this public repo
+MEMBERS = parse_members(os.environ.get("CLASS_MEMBERS", ""))
 
 db = sqlite3.connect(DB_PATH, isolation_level=None, check_same_thread=False)
 db.row_factory = sqlite3.Row
 db.execute(
     """create table if not exists apps(
-        id text primary key, name text not null, team text not null, contact text not null,
-        url text not null, format text not null, secret text not null,
-        option text unique, status text not null default 'sandbox', created_at text not null)"""
+        id text primary key, owner text not null, name text not null, url text not null, format text not null,
+        secret text not null, option text unique, sms integer not null default 0,
+        storage integer not null default 0, email integer not null default 0, created_at text not null)"""
 )
-if "sms" not in {r["name"] for r in db.execute("pragma table_info(apps)")}:
-    # SMS became its own switch; apps that were live could already send, so they keep it.
-    db.execute("alter table apps add column sms integer not null default 0")
-    db.execute("update apps set sms = 1 where status = 'live'")
-if "storage" not in {r["name"] for r in db.execute("pragma table_info(apps)")}:
-    db.execute("alter table apps add column storage integer not null default 0")
+db.execute("create table if not exists logins(token_hash text primary key, email text not null, expires real not null)")
+db.execute("create table if not exists emails(app_id text not null, recipients integer not null, ok integer not null,"
+           " email_id text, created_at text not null)")
 db.execute("create table if not exists files(app_id text not null, name text not null, size integer not null,"
            " content_type text not null, created_at text not null, primary key (app_id, name))")
 db.execute("create table if not exists sms(app_id text not null, msisdn text not null, ok integer not null,"
@@ -75,15 +92,33 @@ db.execute("create table if not exists sms(app_id text not null, msisdn text not
 sessions: dict[str, dict] = {}
 client = httpx.AsyncClient(timeout=APP_TIMEOUT)
 
-app = FastAPI(title="Shared USSD gateway", docs_url=None, redoc_url=None)
+app = FastAPI(title="Shared toolkit", docs_url=None, redoc_url=None)
+
+
+@app.middleware("http")
+async def same_origin_only(request: Request, call_next):
+    """Class apps share our parent domain, so SameSite cookies alone don't stop them posting as a member."""
+    origin = request.headers.get("origin")
+    if origin and request.method not in ("GET", "HEAD") and urlparse(origin).netloc != request.headers.get("host"):
+        return JSONResponse({"detail": "Call the toolkit from your backend, not from a browser"}, 403)
+    response = await call_next(request)
+    response.headers["X-Frame-Options"] = "DENY"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 
 # ---------- apps ----------
 
+def active(a: sqlite3.Row) -> bool:
+    """Taking someone off the class list switches their apps off too."""
+    return a["owner"] in MEMBERS
+
+
 def live_apps() -> dict[str, sqlite3.Row]:
-    rows = db.execute("select * from apps where status = 'live'").fetchall()
-    return {r["option"]: r for r in rows}
+    rows = db.execute("select * from apps where option is not null").fetchall()
+    return {r["option"]: r for r in rows if active(r)}
 
 
 def get_app(app_id: str) -> sqlite3.Row | None:
@@ -91,7 +126,7 @@ def get_app(app_id: str) -> sqlite3.Row | None:
 
 
 async def check_url(url: str) -> None:
-    """Only public https endpoints: the portal is open, so block requests into our own network."""
+    """Only public https endpoints: members choose these, so block requests into our own network."""
     u = urlparse(url)
     if ALLOW_PRIVATE_URLS:
         if u.scheme not in ("http", "https") or not u.hostname:
@@ -208,7 +243,7 @@ async def handle(key, phone, text, new, network, simulated, app_id=None):
         s["app"] = chosen["id"]
 
     a = get_app(s["app"])
-    if a is None or a["status"] == "disabled":
+    if a is None or not active(a):
         sessions.pop(key, None)
         return "This service is no longer available.", False
     msg, cont = await call_app(a, key, s, phone, network, simulated)
@@ -251,118 +286,178 @@ async def simulate(request: Request):
     return {"message": msg, "end": not cont}
 
 
+# ---------- sign in ----------
+# A 6-digit code goes to an address on the class list. Every answer is the same whether or not
+# the address is on it, so the page can't be used to find out who is in the class.
+
+CODE_TTL, CODE_TRIES, CODE_WAIT, CODES_PER_HOUR = 600, 5, 60, 5
+codes: dict[str, dict] = {}  # ponytail: in memory like the USSD sessions, so a restart just means asking again
+
+
+class LoginIn(BaseModel):
+    email: str = Field(max_length=254)
+
+
+class VerifyIn(LoginIn):
+    code: str = Field(max_length=20)
+
+
+async def send_code(email: str, code: str) -> None:
+    html = (f"<p>Your sign-in code is</p><p style='font-size:28px;letter-spacing:4px'><b>{code}</b></p>"
+            "<p>It works for 10 minutes. If you didn't ask for it, ignore this email.</p>")
+    ok, status, _ = await vms_send({
+        "from": f"Shared toolkit <no-reply@{EMAIL_DOMAINS[0]}>", "to": [email],
+        "subject": f"{code} is your toolkit sign-in code", "html": html,
+        "text": f"Your sign-in code is {code}. It works for 10 minutes."})
+    if not ok:
+        log.warning("sign-in code not sent: vms status %r", status)
+
+
+@app.post("/api/login", status_code=202)
+async def login(body: LoginIn, tasks: BackgroundTasks):
+    if not VMS_API_KEY or not EMAIL_DOMAINS or not MEMBERS:
+        raise HTTPException(503, "Sign-in is not set up on the gateway")
+    email, now = body.email.strip().lower(), time.monotonic()
+    if email in MEMBERS:
+        sent = [t for t in codes.get(email, {}).get("sent", []) if now - t < 3600]
+        if len(sent) < CODES_PER_HOUR and not (sent and now - sent[-1] < CODE_WAIT):
+            code = f"{secrets.randbelow(10**6):06}"
+            codes[email] = {"code": code, "expires": now + CODE_TTL, "tries": CODE_TRIES, "sent": [*sent, now]}
+            tasks.add_task(send_code, email, code)
+    return {"detail": "If that address is on the class list, a code is on its way."}
+
+
+@app.post("/api/login/verify")
+async def verify(body: VerifyIn, response: Response):
+    email = body.email.strip().lower()
+    c = codes.get(email)
+    good = False
+    if c and c["tries"] > 0 and time.monotonic() < c["expires"]:
+        c["tries"] -= 1
+        good = hmac.compare_digest(c["code"].encode(), re.sub(r"\s", "", body.code).encode())
+    if not good or email not in MEMBERS:
+        raise HTTPException(401, "That code is wrong or has expired")
+    c["tries"] = 0  # one use; keep "sent" so the hourly limit still counts
+    token = secrets.token_urlsafe(32)
+    db.execute("delete from logins where expires < ?", (time.time(),))
+    db.execute("insert into logins values (?,?,?)", (token_hash(token), email, time.time() + LOGIN_DAYS * 86400))
+    response.set_cookie(COOKIE, token, max_age=LOGIN_DAYS * 86400, secure=True, httponly=True, samesite="lax")
+    return {"email": email}
+
+
+COOKIE = "__Host-kit"  # the prefix stops other class apps on our parent domain from setting it
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def member(token: str = Cookie("", alias=COOKIE)) -> str:
+    r = db.execute("select email from logins where token_hash = ? and expires > ?",
+                   (token_hash(token), time.time())).fetchone()
+    if r is None or r["email"] not in MEMBERS:
+        raise HTTPException(401, "Sign in first")
+    return r["email"]
+
+
+@app.post("/api/logout", status_code=204)
+async def logout(response: Response, token: str = Cookie("", alias=COOKIE)):
+    db.execute("delete from logins where token_hash = ?", (token_hash(token),))
+    response.delete_cookie(COOKIE, secure=True, httponly=True, samesite="lax")
+
+
 # ---------- portal API ----------
 
 class AppIn(BaseModel):
-    name: str = Field(min_length=2, max_length=24)
-    team: str = Field(min_length=2, max_length=60)
-    contact: str = Field(min_length=3, max_length=100)
-    url: str = Field(max_length=300)
+    """Everything a member can set. On an update, whatever isn't sent stays as it is."""
+    name: str = Field(min_length=2, max_length=24, pattern=r"^[^\x00-\x1f]+$")
+    url: str = Field("", max_length=300)  # only USSD needs one
     format: str = "gateway"
+    option: str | None = Field(None, pattern=r"^(0|[1-9]\d?)$")  # menu number; null = not on the menu
+    sms: bool = False
+    storage: bool = False
+    email: bool = False
 
 
-class AppUpdate(BaseModel):
-    name: str | None = Field(None, min_length=2, max_length=24)
-    url: str | None = Field(None, max_length=300)
-    format: str | None = None
+class AppUpdate(AppIn):
+    name: str = Field("", min_length=2, max_length=24, pattern=r"^[^\x00-\x1f]+$")
 
 
 def public(a: sqlite3.Row) -> dict:
-    return {k: a[k] for k in ("id", "name", "team", "contact", "url", "format", "option", "status")} | {
-        "sms": bool(a["sms"]), "storage": bool(a["storage"])}
+    return {k: a[k] for k in ("id", "name", "url", "format", "option", "secret")} | {
+        k: bool(a[k]) for k in ("sms", "storage", "email")}
 
 
-async def validate(url: str | None, fmt: str | None):
-    if fmt is not None and fmt not in FORMATS:
+def apps_of(email: str) -> list[sqlite3.Row]:
+    """Someone with two addresses on the list sees the same apps from both."""
+    rows = db.execute("select * from apps order by created_at").fetchall()
+    return [a for a in rows if a["owner"] in MEMBERS[email]]
+
+
+async def check(new: dict) -> dict:
+    """Check the whole app as it will be, before it's written."""
+    if new["format"] not in FORMATS:
         raise HTTPException(422, f"format must be one of {', '.join(FORMATS)}")
-    if url is not None:
+    new["name"], new["url"] = new["name"].strip(), new["url"].strip()
+    if len(new["name"]) < 2:
+        raise HTTPException(422, "name is too short")
+    if new["url"]:
         try:
-            await check_url(url)
+            await check_url(new["url"])
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
+    elif new["option"] is not None:
+        raise HTTPException(422, "Add your endpoint URL before taking a menu number")
+    return new
 
 
-def owned(app_id: str, secret: str) -> sqlite3.Row:
-    a = get_app(app_id)
-    if a is None or not hmac.compare_digest(a["secret"], secret):
-        raise HTTPException(404, "No app with that ID and secret")
-    return a
+def write(app_id: str, new: dict) -> dict:
+    if new["option"] is not None:
+        other = db.execute("select * from apps where option = ? and id != ?", (new["option"], app_id)).fetchone()
+        if other and active(other):
+            raise HTTPException(409, f"Menu number {new['option']} is taken by {other['name']}")
+        if other:  # its owner has left the class list
+            db.execute("update apps set option = null where id = ?", (other["id"],))
+    db.execute("insert into apps(id, owner, name, url, format, secret, option, sms, storage, email, created_at)"
+               " values (:id,:owner,:name,:url,:format,:secret,:option,:sms,:storage,:email,:created_at)"
+               " on conflict(id) do update set name=:name, url=:url, format=:format, option=:option,"
+               " sms=:sms, storage=:storage, email=:email", new)
+    return public(get_app(app_id))
 
 
-# ponytail: no rate limit on registration; sandbox apps can't reach the real menu, add one if spammed
+@app.get("/api/me")
+async def me(response: Response, email: str = Depends(member)):
+    response.headers["Cache-Control"] = "no-store"  # it carries the secrets
+    return {"email": email, "apps": [public(a) for a in apps_of(email)],
+            "taken": sorted(live_apps(), key=int), "max_apps": APPS_PER_MEMBER}
+
+
 @app.post("/api/apps", status_code=201)
-async def register(body: AppIn):
-    await validate(body.url, body.format)
-    app_id, secret = secrets.token_hex(4), secrets.token_hex(32)
-    db.execute(
-        "insert into apps(id, name, team, contact, url, format, secret, created_at)"
-        " values (?,?,?,?,?,?,?,?)",
-        (app_id, body.name.strip(), body.team.strip(), body.contact.strip(), body.url.strip(),
-         body.format, secret, datetime.now(UTC).isoformat(timespec="seconds")),
-    )
-    return {**public(get_app(app_id)), "secret": secret}
-
-
-@app.get("/api/apps/{app_id}")
-async def my_app(app_id: str, x_app_secret: str = Header()):
-    return public(owned(app_id, x_app_secret))
+async def register(body: AppIn, email: str = Depends(member)):
+    new = await check(body.model_dump())
+    if len(apps_of(email)) >= APPS_PER_MEMBER:
+        raise HTTPException(409, f"You can have up to {APPS_PER_MEMBER} apps. Change one you already have")
+    new |= {"id": secrets.token_hex(4), "owner": email, "secret": secrets.token_hex(32),
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds")}
+    return write(new["id"], new)
 
 
 @app.patch("/api/apps/{app_id}")
-async def update_app(app_id: str, body: AppUpdate, x_app_secret: str = Header()):
-    owned(app_id, x_app_secret)
-    await validate(body.url, body.format)
-    changes = {k: v.strip() for k, v in body.model_dump(exclude_none=True).items()}
-    for k, v in changes.items():  # k is a validated model field name
-        db.execute(f"update apps set {k} = ? where id = ?", (v, app_id))
-    return public(get_app(app_id))
+async def update_app(app_id: str, body: AppUpdate, email: str = Depends(member)):
+    mine = next((a for a in apps_of(email) if a["id"] == app_id), None)
+    if mine is None:
+        raise HTTPException(404, "You have no app with that ID")
+    return write(app_id, await check(dict(mine) | body.model_dump(exclude_unset=True)))
 
 
-def admin(authorization: str) -> None:
-    if not ADMIN_TOKEN or not hmac.compare_digest(authorization, f"Bearer {ADMIN_TOKEN}"):
-        raise HTTPException(401)
-
-
-@app.get("/api/admin/apps")
-async def admin_list(authorization: str = Header("")):
-    admin(authorization)
-    rows = db.execute("select * from apps order by created_at").fetchall()
-    return [{**public(a), "created_at": a["created_at"]} for a in rows]
-
-
-class Approve(BaseModel):
-    option: str = Field(pattern=r"^\d{1,2}$")
-
-
-@app.post("/api/admin/apps/{app_id}/live")
-async def admin_live(app_id: str, body: Approve, authorization: str = Header("")):
-    admin(authorization)
-    if get_app(app_id) is None:
-        raise HTTPException(404)
-    taken = db.execute("select id from apps where option = ? and id != ?", (body.option, app_id)).fetchone()
-    if taken:
-        raise HTTPException(409, f"Option {body.option} is taken by {taken['id']}")
-    db.execute("update apps set status = 'live', option = ? where id = ?", (body.option, app_id))
-    return public(get_app(app_id))
-
-
-@app.post("/api/admin/apps/{app_id}/{feature}/{state}")
-async def admin_feature(app_id: str, feature: str, state: str, authorization: str = Header("")):
-    """SMS and storage are switched on per app, separately from the menu, so they need no slot."""
-    admin(authorization)
-    if feature not in ("sms", "storage") or state not in ("on", "off") or get_app(app_id) is None:
-        raise HTTPException(404)
-    db.execute(f"update apps set {feature} = ? where id = ?", (int(state == "on"), app_id))  # feature is whitelisted
-    return public(get_app(app_id))
-
-
-@app.post("/api/admin/apps/{app_id}/{status}")
-async def admin_status(app_id: str, status: str, authorization: str = Header("")):
-    admin(authorization)
-    if status not in ("sandbox", "disabled") or get_app(app_id) is None:
-        raise HTTPException(404)
-    db.execute("update apps set status = ?, option = null where id = ?", (status, app_id))
-    return public(get_app(app_id))
+def owned(app_id: str, secret: str) -> sqlite3.Row:
+    """For calls from a team's backend, which carry the app's secret."""
+    a = get_app(app_id)
+    if a is None or not hmac.compare_digest(a["secret"].encode(), secret.encode()):
+        raise HTTPException(404, "No app with that ID and secret")
+    if not active(a):
+        raise HTTPException(403, "This app's owner is no longer on the class list")
+    return a
 
 
 # ---------- SMS (Nalo) ----------
@@ -381,7 +476,7 @@ def to_msisdn(number: str) -> str:
 @app.post("/api/apps/{app_id}/sms")
 async def send_sms(app_id: str, body: SmsIn, x_app_secret: str = Header()):
     a = owned(app_id, x_app_secret)
-    if not a["sms"] or a["status"] == "disabled":  # only apps we switched on spend our Nalo credit
+    if not a["sms"]:
         raise HTTPException(403, "SMS isn't switched on for this app")
     msisdn = to_msisdn(body.to)
     if not re.fullmatch(r"233\d{9}", msisdn):
@@ -409,6 +504,75 @@ async def send_sms(app_id: str, body: SmsIn, x_app_secret: str = Header()):
     return {"sent": True, "job_id": data.get("job_id"), "remaining_today": SMS_DAILY_LIMIT - sent - 1}
 
 
+# ---------- Email (VMS) ----------
+
+EMAIL = re.compile(r"[^@\s<>\"',;]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+
+
+class EmailIn(BaseModel):
+    to: str | list[str]
+    subject: str = Field(min_length=1, max_length=200)
+    html: str = Field(min_length=1, max_length=200_000)
+    text: str | None = Field(None, max_length=100_000)  # plain-text copy for mail apps that skip HTML
+    from_name: str | None = Field(None, max_length=60)
+    from_email: str | None = Field(None, max_length=100)  # must be on one of EMAIL_DOMAINS
+
+
+async def vms_send(payload: dict, headers: dict | None = None) -> tuple[bool, int | None, dict]:
+    """(accepted, status, answer). Never raises: status is None when VMS couldn't be reached."""
+    try:
+        r = await client.post(f"{VMS_API_URL}/emails", json=payload, timeout=15,
+                              headers={"Authorization": f"Bearer {VMS_API_KEY}", **(headers or {})})
+        data = r.json()
+    except (httpx.HTTPError, ValueError):
+        return False, None, {}
+    return r.status_code in (200, 201, 202), r.status_code, data if isinstance(data, dict) else {}
+
+
+@app.post("/api/apps/{app_id}/email")
+async def send_email(app_id: str, body: EmailIn, x_app_secret: str = Header(),
+                     idempotency_key: str | None = Header(None, max_length=100)):
+    a = owned(app_id, x_app_secret)
+    if not a["email"]:
+        raise HTTPException(403, "Email isn't switched on for this app")
+    to = [body.to] if isinstance(body.to, str) else body.to
+    to = [t.strip() for t in to]
+    if not 1 <= len(to) <= 10 or not all(EMAIL.fullmatch(t) for t in to):
+        raise HTTPException(422, "to must be 1 to 10 email addresses")
+    if not VMS_API_KEY or not EMAIL_DOMAINS:
+        raise HTTPException(503, "Email is not set up on the gateway")
+    sender = (body.from_email or f"no-reply@{EMAIL_DOMAINS[0]}").strip().lower()
+    if not EMAIL.fullmatch(sender) or sender.rsplit("@", 1)[1] not in EMAIL_DOMAINS:
+        raise HTTPException(422, f"from_email must end in @{' or @'.join(EMAIL_DOMAINS)}")
+    name = (body.from_name or a["name"]).strip()
+    if not name or any(ch in name for ch in '<>"\r\n'):  # it goes into a mail header
+        raise HTTPException(422, "from_name can't contain < > \" or line breaks")
+    today = datetime.now(UTC).date().isoformat()
+    sent = db.execute("select coalesce(sum(recipients), 0) from emails where app_id = ? and ok = 1"
+                      " and created_at >= ?", (app_id, today)).fetchone()[0]
+    if sent + len(to) > EMAIL_DAILY_LIMIT:
+        raise HTTPException(429, f"Daily limit of {EMAIL_DAILY_LIMIT} recipients reached")
+    # ponytail: count-then-send isn't atomic, so parallel calls can overshoot the limit by a few
+    payload = {"from": f"{name} <{sender}>", "to": to, "subject": body.subject, "html": body.html}
+    if body.text:
+        payload["text"] = body.text
+    # VMS returns the first result for a repeat, so retries don't send twice
+    headers = {"Idempotency-Key": f"{app_id}:{idempotency_key}"} if idempotency_key else {}
+    ok, status, data = await vms_send(payload, headers)
+    db.execute("insert into emails(app_id, recipients, ok, email_id, created_at) values (?,?,?,?,?)",
+               (app_id, len(to), int(ok), data.get("id") if ok else None,
+                datetime.now(UTC).isoformat(timespec="seconds")))
+    if not ok:
+        log.warning("email for app %s failed: vms status %r", app_id, status)
+        err = data.get("error")
+        msg = err.get("message") if isinstance(err, dict) else None
+        if status in (400, 404, 409, 422) and msg:  # their request was wrong; tell them why
+            raise HTTPException(422, f"Email provider refused it: {msg}")
+        raise HTTPException(502, "Email provider rejected the message")
+    return {"sent": True, "id": data.get("id"), "recipients": data.get("recipients", []),
+            "remaining_today": EMAIL_DAILY_LIMIT - sent - len(to)}
+
+
 # ---------- Storage (Cloudflare R2, S3 API) ----------
 # Each app gets its own folder, toolkit/<app_id>/, in the shared bucket, and a size quota.
 # Files go through the gateway on upload (so we can enforce size and quota) and come back
@@ -421,7 +585,7 @@ FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9.
 
 def storage_app(app_id: str, secret: str, name: str | None = None) -> sqlite3.Row:
     a = owned(app_id, secret)
-    if not a["storage"] or a["status"] == "disabled":
+    if not a["storage"]:
         raise HTTPException(403, "Storage isn't switched on for this app")
     if not (R2_ENDPOINT and R2_BUCKET and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY):
         raise HTTPException(503, "Storage is not set up on the gateway")
@@ -494,11 +658,6 @@ async def delete_file(app_id: str, name: str, x_app_secret: str = Header()):
 @app.get("/")
 async def portal():
     return FileResponse(HERE / "static" / "index.html")
-
-
-@app.get("/admin")
-async def admin_page():
-    return FileResponse(HERE / "static" / "admin.html")
 
 
 @app.get("/simulator")
