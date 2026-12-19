@@ -245,6 +245,17 @@ def test_members_see_and_change_only_their_own_apps():
     assert me.post("/api/apps", json=body).status_code == 409  # five each
 
 
+def test_a_leaked_secret_can_be_replaced():
+    url = f"/api/apps/{AC['id']}/secret"
+    assert c.post(url, headers={"X-App-Secret": AC["secret"]}).status_code == 401  # whoever has the leak can't do it
+    assert sign_in(KOFI).post(url).status_code == 404
+    new = me.post(url).json()["secret"]
+    assert sms(AC).status_code == 404 and sms(AC, secret=new).status_code == 200
+    nalo("*920*260*0", new=True)  # USSD requests are signed with the new one too
+    req, _ = calls[-1]
+    assert req.headers["X-USSD-Signature"] == main.sign(new.encode(), req.headers["X-USSD-Timestamp"], req.content)
+
+
 def test_menu_numbers_are_unique_and_need_an_endpoint():
     url = f"/api/apps/{SANDBOX['id']}"
     r = me.patch(url, json={"option": "0"})

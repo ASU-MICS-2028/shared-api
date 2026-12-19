@@ -132,6 +132,15 @@ function appForm(a) {
   f.querySelector("[data-taken]").textContent = taken.length ? `Taken: ${taken.join(", ")}.` : "";
   f.querySelector("[data-copy-id]").onclick = () => copy(a.id, "App ID");
   f.querySelector("[data-copy-secret]").onclick = () => copy(a.secret, "Secret");
+  f.querySelector("[data-new-secret]").onclick = async () => {
+    if (!confirm(`Replace the secret for ${a.name}? The old one stops working straight away, so your backend needs the new one.`)) return;
+    try {
+      a = await api(`/api/apps/${a.id}/secret`, { method: "POST" });
+      toast("New secret ready. Copy it into your backend");
+    } catch (err) {
+      f.querySelector(".error").textContent = err.message;
+    }
+  };
   onSubmit(f, async () => {
     const body = { name: el.name.value, url: el.url.value, format: el.format.value, option: el.option.value || null,
                    sms: el.sms.checked, storage: el.storage.checked, email: el.email.checked };

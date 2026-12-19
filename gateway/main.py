@@ -442,12 +442,23 @@ async def register(body: AppIn, email: str = Depends(member)):
     return write(new["id"], new)
 
 
-@app.patch("/api/apps/{app_id}")
-async def update_app(app_id: str, body: AppUpdate, email: str = Depends(member)):
+def my_app(app_id: str, email: str = Depends(member)) -> sqlite3.Row:
     mine = next((a for a in apps_of(email) if a["id"] == app_id), None)
     if mine is None:
         raise HTTPException(404, "You have no app with that ID")
+    return mine
+
+
+@app.patch("/api/apps/{app_id}")
+async def update_app(app_id: str, body: AppUpdate, mine: sqlite3.Row = Depends(my_app)):
     return write(app_id, await check(dict(mine) | body.model_dump(exclude_unset=True)))
+
+
+@app.post("/api/apps/{app_id}/secret")
+async def new_secret(app_id: str, mine: sqlite3.Row = Depends(my_app)):
+    """For a leaked secret: the old one stops working at once."""
+    db.execute("update apps set secret = ? where id = ?", (secrets.token_hex(32), app_id))
+    return public(get_app(app_id))
 
 
 def owned(app_id: str, secret: str) -> sqlite3.Row:
