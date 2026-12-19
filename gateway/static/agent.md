@@ -122,6 +122,7 @@ Add tests for:
 1. Sign in at https://kit.asumics.online/#apps with their class email. A code comes by email.
 2. Add the app, or open it if it exists, and tick SMS, Storage or Email if the project uses them. For USSD, deploy the backend so the endpoint is on public HTTPS, then add its URL with format `gateway`.
 3. Copy the app ID and the secret into the deployed environment as `USSD_GATEWAY_APP_ID` and `USSD_GATEWAY_SECRET`.
+   If the secret ever leaks (say, in a commit), press "New secret" on the app and update the environment. The old one stops working at once.
 4. For USSD, test it in the simulator at https://kit.asumics.online, entering the app ID.
 5. Pick a free menu number on the app and save. It's then live on `*920*260#`.
 

@@ -5,7 +5,7 @@ One USSD short code (`*920*260#`, through Nalo) shared by several class projects
 **Teams: start at https://kit.asumics.online.** The portal has the full docs, and everyone in the class already has access. You don't need to touch this repo.
 
 1. Sign in with your class email. We send you a 6-digit code.
-2. Add your app and tick what it uses: SMS, storage, email, or a USSD endpoint. You get an app ID and a secret, and you can come back for them any time.
+2. Add your app and tick what it uses: SMS, storage, email, or a USSD endpoint. You get an app ID and a secret, and you can come back for them any time. If a secret leaks, press **New secret** on the app and the old one stops working.
 3. For USSD, test it in the simulator with your app ID. Then pick a free menu number and it's live. People can also dial straight to you with `*920*260*N#`.
 
 You can keep an existing Africa's Talking or Nalo endpoint as it is; pick its format when you add the app.
