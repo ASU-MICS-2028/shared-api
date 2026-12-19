@@ -9,7 +9,8 @@ import pytest
 
 os.environ.update(
     DB_PATH=str(Path(tempfile.mkdtemp()) / "test.db"), ALLOW_PRIVATE_URLS="1",
-    SERVICE_CODE="*920*260#", NALO_PATH_TOKEN="tok", ADMIN_TOKEN="adm",
+    SERVICE_CODE="*920*260#", NALO_PATH_TOKEN="tok",
+    CLASS_MEMBERS="Ama\tama@school.example*\tama@home.example\nKofi kofi@school.example",
     NALO_SMS_API_KEY="key", NALO_SMS_SENDER_ID="Class", SMS_DAILY_LIMIT="2",
     R2_ENDPOINT="https://r2.example", R2_BUCKET="b", R2_ACCESS_KEY_ID="k", R2_SECRET_ACCESS_KEY="s",
     STORAGE_QUOTA_MB="1", VMS_API_KEY="vk", EMAIL_DOMAINS="asumics.online", EMAIL_DAILY_LIMIT="3",
@@ -67,19 +68,30 @@ class FakeS3:
 
 
 main.s3 = FakeS3()
-c = TestClient(main.app)
-ADMIN = {"Authorization": "Bearer adm"}
+c = TestClient(main.app, base_url="https://kit.example")  # a backend with no login
+AMA, KOFI = "ama@school.example", "kofi@school.example"
+
+
+def sign_in(address):
+    """Ask for a code, read it from the email, and return a signed-in browser."""
+    main.codes.pop(address, None)
+    b = TestClient(main.app, base_url="https://kit.example")
+    assert b.post("/api/login", json={"email": address}).status_code == 202
+    code = calls[-1][1]["subject"][:6]
+    assert b.post("/api/login/verify", json={"email": address, "code": code}).status_code == 200
+    return b
 
 
 def register(name, host, fmt="gateway", option=None, sms=False):
-    r = c.post("/api/apps", json={"name": name, "team": "Team", "contact": "t@x", "url": f"http://{host}/ussd", "format": fmt})
+    r = me.post("/api/apps", json={"name": name, "url": f"http://{host}/ussd", "format": fmt, "option": option, "sms": sms})
     assert r.status_code == 201, r.text
-    a = r.json()
-    if option is not None:
-        assert c.post(f"/api/admin/apps/{a['id']}/live", json={"option": option}, headers=ADMIN).status_code == 200
-    if sms:
-        assert c.post(f"/api/admin/apps/{a['id']}/sms/on", headers=ADMIN).json()["sms"] is True
-    return a
+    return r.json()
+
+
+def switch(app, **changes):
+    r = me.patch(f"/api/apps/{app['id']}", json=changes)
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 @pytest.fixture(autouse=True)
@@ -88,10 +100,13 @@ def reset():
     main.db.execute("delete from sms")
     main.db.execute("delete from files")
     main.db.execute("delete from emails")
+    main.db.execute("delete from logins")
+    main.codes.clear()
     main.s3.objects.clear()
     main.sessions.clear()
+    global me, AC, AT, NL, DOWN, SANDBOX
+    me = sign_in(AMA)
     calls.clear()
-    global AC, AT, NL, DOWN, SANDBOX
     AC = register("AutoCare", "autocare", option="0", sms=True)
     DOWN = register("Air Quality Watch", "down", option="1")
     AT = register("AgroConnect", "at", "africastalking", option="3", sms=True)
@@ -175,21 +190,94 @@ def test_simulator_reaches_sandbox_app_by_id():
     assert calls[-1][0].headers["X-USSD-Simulated"] == "1"
 
 
-def test_owner_can_edit_with_secret_only():
+def test_sign_in_is_for_the_class_list_only():
+    b = TestClient(main.app, base_url="https://kit.example")
+    r = b.post("/api/login", json={"email": "stranger@x.com"})
+    listed = b.post("/api/login", json={"email": " Kofi@School.example "})
+    assert (r.status_code, r.json()) == (listed.status_code, listed.json())  # doesn't give the list away
+    assert [x["to"] for _, x in calls] == [[KOFI]]
+    code = calls[-1][1]["subject"][:6]
+    assert b.post("/api/login", json={"email": KOFI}).status_code == 202 and len(calls) == 1  # a minute between codes
+    assert b.post("/api/login/verify", json={"email": "stranger@x.com", "code": code}).status_code == 401
+    assert b.get("/api/me").status_code == 401
+    assert b.post("/api/login/verify", json={"email": KOFI, "code": code}).status_code == 200
+    assert b.get("/api/me").json()["apps"] == []
+    again = {"email": KOFI, "code": code}
+    assert b.post("/api/login/verify", json=again).status_code == 401  # a code works once
+    b.post("/api/logout")
+    assert b.get("/api/me").status_code == 401
+
+
+def test_codes_expire_and_run_out_of_tries(monkeypatch):
+    def ask():
+        main.codes.clear()
+        c.post("/api/login", json={"email": KOFI})
+        return {"email": KOFI, "code": calls[-1][1]["subject"][:6]}
+    right = ask()
+    wrong = right | {"code": f"{(int(right['code']) + 1) % 10**6:06}"}
+    for _ in range(main.CODE_TRIES):
+        assert c.post("/api/login/verify", json=wrong).status_code == 401
+    assert c.post("/api/login/verify", json=right).status_code == 401
+    right, later = ask(), main.time.monotonic() + main.CODE_TTL + 1
+    monkeypatch.setattr(main.time, "monotonic", lambda: later)
+    assert c.post("/api/login/verify", json=right).status_code == 401
+
+
+def test_codes_an_hour_are_capped(monkeypatch):
+    now = main.time.monotonic()
+    for i in range(10):
+        monkeypatch.setattr(main.time, "monotonic", lambda i=i: now + i * (main.CODE_WAIT + 1))
+        c.post("/api/login", json={"email": KOFI})
+    assert len(calls) == main.CODES_PER_HOUR
+
+
+def test_members_see_and_change_only_their_own_apps():
+    body = {"name": "X app", "url": "http://nalo/ussd"}
+    assert c.post("/api/apps", json=body).status_code == 401
+    url, kofi = f"/api/apps/{SANDBOX['id']}", sign_in(KOFI)
+    assert kofi.get("/api/me").json()["apps"] == [] and kofi.patch(url, json={"sms": True}).status_code == 404
+    assert c.patch(url, json={"sms": True}, headers={"X-App-Secret": SANDBOX["secret"]}).status_code == 401
+    home = sign_in("ama@home.example").get("/api/me").json()  # her other address, same apps
+    assert SANDBOX["secret"] in [a["secret"] for a in home["apps"]]
+    r = switch(SANDBOX, url="http://nalo/ussd", format="nalo")
+    assert (r["name"], r["format"], r["secret"]) == ("Sandboxed", "nalo", SANDBOX["secret"])
+    assert me.patch(url, json={"format": "soap"}).status_code == 422
+    assert me.post("/api/apps", json=body).status_code == 409  # five each
+
+
+def test_menu_numbers_are_unique_and_need_an_endpoint():
     url = f"/api/apps/{SANDBOX['id']}"
-    assert c.get(url, headers={"X-App-Secret": "wrong"}).status_code == 404
-    r = c.patch(url, json={"url": "http://nalo/ussd", "format": "nalo"}, headers={"X-App-Secret": SANDBOX["secret"]})
-    assert r.status_code == 200 and r.json()["format"] == "nalo"
-    assert "secret" not in r.json()
-    assert c.patch(url, json={"format": "soap"}, headers={"X-App-Secret": SANDBOX["secret"]}).status_code == 422
-
-
-def test_admin_required_and_options_unique():
-    assert c.get("/api/admin/apps").status_code == 401
-    r = c.post(f"/api/admin/apps/{SANDBOX['id']}/live", json={"option": "0"}, headers=ADMIN)
-    assert r.status_code == 409
-    c.post(f"/api/admin/apps/{AC['id']}/disabled", headers=ADMIN)
+    r = me.patch(url, json={"option": "0"})
+    assert r.status_code == 409 and "AutoCare" in r.json()["detail"]
+    assert me.patch(url, json={"option": "007"}).status_code == 422
+    assert me.patch(url, json={"option": "5", "url": ""}).status_code == 422
+    switch(AC, option=None)
     assert "AutoCare" not in nalo("*920*260#", new=True)["MSG"]
+    switch(SANDBOX, option="0")
+    assert "0. Sandboxed" in nalo("*920*260#", new=True)["MSG"]
+
+
+def test_leaving_the_class_list_switches_everything_off(monkeypatch):
+    kofi = sign_in(KOFI)
+    monkeypatch.setattr(main, "MEMBERS", main.parse_members(KOFI))
+    assert me.get("/api/me").status_code == 401
+    assert sms(AC).status_code == 403
+    assert "AutoCare" not in nalo("*920*260#", new=True)["MSG"]
+    body = {"name": "Kofi's app", "url": "http://nalo/ussd", "option": "0"}
+    assert kofi.post("/api/apps", json=body).status_code == 201  # the number is free again
+
+
+def test_other_sites_cannot_act_as_a_signed_in_member():
+    url = f"/api/apps/{SANDBOX['id']}"
+    for origin in ("https://other.example", "https://kit.example.evil.com", "null"):
+        assert me.patch(url, json={"sms": True}, headers={"Origin": origin}).status_code == 403
+    assert me.patch(url, json={"sms": True}, headers={"Origin": "https://kit.example"}).status_code == 200
+
+
+def test_class_list_survives_a_flattened_line_break():
+    got = main.parse_members("Ama ama@x.com\\nKofi kofi@x.com; Esi esi@x.com* Esi@y.com")
+    assert got["kofi@x.com"] == {"kofi@x.com"} and got["esi@x.com"] == {"esi@x.com", "esi@y.com"} and len(got) == 4
+    assert main.parse_members(" ".join(f"p{i}@x.com" for i in range(16))) == {}  # never one shared account
 
 
 def test_private_urls_refused(monkeypatch):
@@ -197,12 +285,12 @@ def test_private_urls_refused(monkeypatch):
     for url in ("http://example.com/ussd", "https://127.0.0.1/ussd", "https://10.0.0.5/ussd", "https://[::1]/x"):
         with pytest.raises(ValueError):
             asyncio.run(main.check_url(url))
-    r = c.post("/api/apps", json={"name": "Evil", "team": "Team", "contact": "t@x", "url": "https://169.254.169.254/"})
+    r = me.post("/api/apps", json={"name": "Evil", "url": "https://169.254.169.254/"})
     assert r.status_code == 422
 
 
 def test_pages_and_agent_prompt():
-    for path in ("/", "/admin", "/static/portal.js", "/static/style.css"):
+    for path in ("/", "/static/portal.js", "/static/style.css"):
         assert c.get(path).status_code == 200, path
     r = c.get("/agent.md")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
@@ -224,22 +312,19 @@ def test_sms_sends_through_nalo_with_daily_limit():
     assert sms(AT).status_code == 200  # limit is per app
 
 
-def test_sms_needs_secret_ghana_number_and_approved_app():
+def test_sms_needs_secret_ghana_number_and_switch():
     assert sms(AC, secret="wrong").status_code == 404
     assert sms(AC, to="+44 7700 900123").status_code == 422
     assert sms(NL).status_code == 403  # live on the menu, but SMS not switched on
-    c.post(f"/api/admin/apps/{AC['id']}/disabled", headers=ADMIN)
-    assert sms(AC).status_code == 403
     assert not any(r.url.host == "sms.nalosolutions.com" for r, _ in calls)
 
 
 def test_sms_switch_is_separate_from_the_menu():
     assert sms(SANDBOX).status_code == 403
-    assert c.post(f"/api/admin/apps/{SANDBOX['id']}/sms/on").status_code == 401  # admin only
-    c.post(f"/api/admin/apps/{SANDBOX['id']}/sms/on", headers=ADMIN)
+    switch(SANDBOX, sms=True)
     assert sms(SANDBOX).status_code == 200  # SMS-only app, no menu slot needed
     assert "Sandboxed" not in nalo("*920*260#", new=True)["MSG"]
-    c.post(f"/api/admin/apps/{SANDBOX['id']}/sms/off", headers=ADMIN)
+    switch(SANDBOX, sms=False)
     assert sms(SANDBOX).status_code == 403
 
 
@@ -250,7 +335,7 @@ def files(app, method="get", name="", secret=None, **kw):
 
 def test_storage_upload_list_link_delete():
     assert files(AC).status_code == 403  # not switched on yet
-    c.post(f"/api/admin/apps/{AC['id']}/storage/on", headers=ADMIN)
+    switch(AC, storage=True)
     r = files(AC, "put", "receipts/r1.pdf", content=b"%PDF", headers={"Content-Type": "application/pdf"})
     assert r.status_code == 201 and r.json()["size"] == 4
     assert main.s3.objects[f"toolkit/{AC['id']}/receipts/r1.pdf"] == (b"%PDF", "application/pdf")
@@ -263,7 +348,7 @@ def test_storage_upload_list_link_delete():
 
 
 def test_storage_is_private_bounded_and_named_safely():
-    c.post(f"/api/admin/apps/{AC['id']}/storage/on", headers=ADMIN)
+    switch(AC, storage=True)
     assert files(AC, "put", "a.txt", content=b"x", secret="wrong").status_code == 404
     assert files(AT, "put", "a.txt", content=b"x").status_code == 403  # another app, switch off
     for bad in ("../x", "a/../../b", ".hidden", "a b.txt"):
@@ -271,7 +356,7 @@ def test_storage_is_private_bounded_and_named_safely():
     assert files(AC, "put", "big.bin", content=b"x" * 600_000).status_code == 201
     assert files(AC, "put", "big2.bin", content=b"x" * 600_000).status_code == 507  # 1 MB quota
     assert files(AC, "put", "big.bin", content=b"x" * 900_000).status_code == 201  # replacing doesn't double count
-    c.post(f"/api/admin/apps/{AC['id']}/storage/off", headers=ADMIN)
+    switch(AC, storage=False)
     assert files(AC).status_code == 403
 
 
@@ -283,7 +368,7 @@ def email(app, secret=None, headers=None, **kw):
 
 def test_email_sends_through_vms_with_daily_limit():
     assert email(AC).status_code == 403  # not switched on yet
-    c.post(f"/api/admin/apps/{AC['id']}/email/on", headers=ADMIN)
+    switch(AC, email=True)
     r = email(AC, from_name="AutoCare Receipts", from_email="Orders@asumics.online", text="Thanks, Ama.",
               headers={"Idempotency-Key": "order-1042"})
     assert r.status_code == 200, r.text
@@ -301,7 +386,7 @@ def test_email_sends_through_vms_with_daily_limit():
 
 
 def test_email_checks_sender_recipients_and_owner():
-    c.post(f"/api/admin/apps/{AC['id']}/email/on", headers=ADMIN)
+    switch(AC, email=True)
     assert email(AC, secret="wrong").status_code == 404
     assert email(AT).status_code == 403  # another app, switch off
     for bad in ({"from_email": "ceo@gmail.com"}, {"from_email": "x@asumics.online.evil.com"},
@@ -311,5 +396,3 @@ def test_email_checks_sender_recipients_and_owner():
     r = email(AC, to="bad@x.com")
     assert r.status_code == 422 and "bounced" in r.json()["detail"]
     assert not any(b.get("to") in (["not-an-email"], []) for _, b in calls)
-    c.post(f"/api/admin/apps/{AC['id']}/disabled", headers=ADMIN)
-    assert email(AC).status_code == 403

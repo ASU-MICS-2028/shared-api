@@ -1,6 +1,6 @@
 # Task: connect this project to the shared USSD code *920*260#
 
-Add a USSD endpoint to this project so people can reach it by dialling the class's shared USSD code `*920*260#`. A gateway at https://kit.mesorablocks.online shows a menu of class projects. When someone picks ours, the gateway forwards each screen of the session to our endpoint. We never talk to the USSD provider directly.
+Add a USSD endpoint to this project so people can reach it by dialling the class's shared USSD code `*920*260#`. A gateway at https://kit.asumics.online shows a menu of class projects. When someone picks ours, the gateway forwards each screen of the session to our endpoint. We never talk to the USSD provider directly.
 
 ## Build
 
@@ -63,10 +63,10 @@ def is_from_gateway(secret: bytes, timestamp: str, signature: str, raw_body: byt
 
 ## Sending SMS (only if this project needs it)
 
-Once the gateway admin switches SMS on for our app (ask for it in the go-live issue), the gateway can send SMS for us. Call it from the backend only, never from a browser or app:
+Once SMS is ticked for our app on the portal, the gateway can send SMS for us. Call it from the backend only, never from a browser or app:
 
 ```
-POST https://kit.mesorablocks.online/api/apps/<app_id>/sms
+POST https://kit.asumics.online/api/apps/<app_id>/sms
 X-App-Secret: <the same secret as USSD_GATEWAY_SECRET>
 Content-Type: application/json
 
@@ -75,14 +75,14 @@ Content-Type: application/json
 
 - Read the app ID from the environment, for example `USSD_GATEWAY_APP_ID`.
 - Ghana numbers only, up to 459 characters, and 50 SMS per app per day.
-- Status codes: 403 means SMS isn't switched on for the app yet, 429 means the daily limit is used up, and 502 means the provider rejected it. Handle these without crashing.
+- Status codes: 403 means SMS isn't switched on for the app, 429 means the daily limit is used up, and 502 means the provider rejected it. Handle these without crashing.
 - Never send SMS for `simulated: true` requests, and never send it inside the 4-second USSD reply. Send it afterwards, for example in a background task.
 
 ## Storing files (only if this project needs it)
 
-Once the gateway admin switches storage on for our app, we get a private space of 100 MB (files up to 10 MB). From the backend, with the same `X-App-Secret` header:
+Once storage is ticked for our app on the portal, we get a private space of 100 MB (files up to 10 MB). From the backend, with the same `X-App-Secret` header:
 
-- `PUT https://kit.mesorablocks.online/api/apps/<app_id>/files/<name>` with the file as the raw body and its `Content-Type`. Uploading to an existing name replaces it.
+- `PUT https://kit.asumics.online/api/apps/<app_id>/files/<name>` with the file as the raw body and its `Content-Type`. Uploading to an existing name replaces it.
 - `GET .../files` lists files with `used_bytes` and `quota_bytes`.
 - `GET .../files/<name>` returns `{"url": ..., "expires_in": 900}`, a download link valid for 15 minutes that a browser or app can open directly.
 - `DELETE .../files/<name>` deletes it.
@@ -91,10 +91,10 @@ Names use letters, digits, `.`, `_`, `-`, and `/` for folders. Status codes: 403
 
 ## Sending email (only if this project needs it)
 
-Once the gateway admin switches email on for our app, the gateway sends HTML email for us from any address ending in `@asumics.online`. From the backend, with the same `X-App-Secret` header:
+Once email is ticked for our app on the portal, the gateway sends HTML email for us from any address ending in `@asumics.online`. From the backend, with the same `X-App-Secret` header:
 
 ```
-POST https://kit.mesorablocks.online/api/apps/<app_id>/email
+POST https://kit.asumics.online/api/apps/<app_id>/email
 X-App-Secret: <the same secret as USSD_GATEWAY_SECRET>
 Content-Type: application/json
 
@@ -119,10 +119,10 @@ Add tests for:
 
 ## After the code is done, tell the human to
 
-1. Deploy the backend so the endpoint is on public HTTPS.
-2. Register it at https://kit.mesorablocks.online/#register with format `gateway`, then save the app ID and the secret. The secret is shown only once.
-3. Set `USSD_GATEWAY_SECRET` to that secret in the deployed environment.
-4. Test it in the simulator at https://kit.mesorablocks.online, entering the app ID.
-5. Ask for the app to be put live, so it gets a number on the `*920*260#` menu, by opening an issue at https://github.com/ASU-MICS-2028/shared-api/issues.
+1. Sign in at https://kit.asumics.online/#apps with their class email. A code comes by email.
+2. Add the app, or open it if it exists, and tick SMS, Storage or Email if the project uses them. For USSD, deploy the backend so the endpoint is on public HTTPS, then add its URL with format `gateway`.
+3. Copy the app ID and the secret into the deployed environment as `USSD_GATEWAY_APP_ID` and `USSD_GATEWAY_SECRET`.
+4. For USSD, test it in the simulator at https://kit.asumics.online, entering the app ID.
+5. Pick a free menu number on the app and save. It's then live on `*920*260#`.
 
-Full reference: https://kit.mesorablocks.online/#docs
+Full reference: https://kit.asumics.online/#docs

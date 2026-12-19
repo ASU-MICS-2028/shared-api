@@ -74,65 +74,102 @@ $("send").onclick = () => sim($("sim-input").value, false);
 $("sim-input").onkeydown = (e) => { if (e.key === "Enter" && !$("send").disabled) $("send").click(); };
 $("hang").onclick = () => { session = null; show("Session ended.", true); };
 
-// ---------- register ----------
-$("reg-form").onsubmit = async (e) => {
-  e.preventDefault();
-  $("reg-error").textContent = "";
-  try {
-    const a = await api("/api/apps", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(e.target))) });
-    $("reg-id").textContent = a.id;
-    $("reg-secret").textContent = a.secret;
-    $("reg-done").hidden = false;
-    e.target.hidden = true;
-    $("sim-app").value = a.id;
-    document.querySelector(".sim-opts").open = true;
-  } catch (err) {
-    $("reg-error").textContent = err.message;
-  }
-};
-$("reg-copy").onclick = () => copy($("reg-secret").textContent, "Secret");
+// ---------- your apps ----------
+const loginForm = $("login-form"), codeForm = $("code-form");
+let account = null;
 
-// ---------- manage ----------
-let mine = null;
-
-$("load-form").onsubmit = async (e) => {
-  e.preventDefault();
-  $("load-error").textContent = "";
-  const f = Object.fromEntries(new FormData(e.target));
-  try {
-    fill(await api(`/api/apps/${encodeURIComponent(f.id)}`, { headers: { "X-App-Secret": f.secret } }));
-    mine = f;
-  } catch (err) {
-    $("load-error").textContent = err.message;
-  }
-};
-
-function fill(a) {
-  const ed = $("edit-form");
-  ed.hidden = false;
-  ed.name.value = a.name;
-  ed.url.value = a.url;
-  ed.format.value = a.format;
-  $("edit-status").textContent = (a.status === "live" ? `live · option ${a.option}` : a.status) + (a.sms ? " · SMS on" : "") + (a.storage ? " · storage on" : "") + (a.email ? " · email on" : "");
+// Runs a form's work and shows what went wrong under that form.
+function onSubmit(form, work) {
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const error = form.querySelector(".error"), button = form.querySelector("[type=submit]");
+    error.textContent = "";
+    button.disabled = true;
+    try {
+      await work();
+    } catch (err) {
+      error.textContent = err.message;
+    }
+    button.disabled = false;
+  };
 }
 
-$("edit-form").onsubmit = async (e) => {
-  e.preventDefault();
-  const msg = $("edit-error");
-  msg.textContent = "";
-  msg.classList.remove("ok");
+function signedIn(yes) {
+  loginForm.hidden = yes;
+  codeForm.hidden = true;
+  $("who").hidden = !yes;
+  $("apps-lede").hidden = yes;
+  if (!yes) { $("app-list").replaceChildren(); $("new-app").hidden = true; }
+}
+
+async function loadApps() {
   try {
-    fill(await api(`/api/apps/${encodeURIComponent(mine.id)}`, {
-      method: "PATCH",
-      headers: { "X-App-Secret": mine.secret },
-      body: JSON.stringify(Object.fromEntries(new FormData(e.target))),
-    }));
-    msg.textContent = "Saved.";
-    msg.classList.add("ok");
-  } catch (err) {
-    msg.textContent = err.message;
+    account = await api("/api/me");
+  } catch {
+    return signedIn(false);
   }
+  signedIn(true);
+  $("who-email").textContent = account.email;
+  $("app-list").replaceChildren(...account.apps.map(appForm));
+  if (!account.apps.length) $("app-list").append(appForm(null));
+  $("new-app").hidden = !account.apps.length || account.apps.length >= account.max_apps;
+}
+
+// One form for a new app (a = null) and for changing one you have.
+function appForm(a) {
+  const f = $("app-form").content.cloneNode(true).querySelector("form"), el = f.elements;
+  const fill = () => {
+    f.querySelector(".card-title").textContent = a ? a.name : "New app";
+    f.querySelector("dl").hidden = !a;
+    if (!a) return;
+    f.querySelector("[data-id]").textContent = a.id;
+    for (const k of ["name", "url", "format", "option"]) el[k].value = a[k] ?? "";
+    for (const k of ["sms", "storage", "email"]) el[k].checked = a[k];
+  };
+  fill();
+  f.querySelector("[data-code]").textContent = document.querySelector("[data-code]").textContent;
+  const taken = account.taken.filter((n) => n !== a?.option);
+  f.querySelector("[data-taken]").textContent = taken.length ? `Taken: ${taken.join(", ")}.` : "";
+  f.querySelector("[data-copy-id]").onclick = () => copy(a.id, "App ID");
+  f.querySelector("[data-copy-secret]").onclick = () => copy(a.secret, "Secret");
+  onSubmit(f, async () => {
+    const body = { name: el.name.value, url: el.url.value, format: el.format.value, option: el.option.value || null,
+                   sms: el.sms.checked, storage: el.storage.checked, email: el.email.checked };
+    const isNew = !a;
+    a = await api(isNew ? "/api/apps" : `/api/apps/${a.id}`, { method: isNew ? "POST" : "PATCH", body: JSON.stringify(body) });
+    fill();
+    $("sim-app").value = a.id;
+    document.querySelector(".sim-opts").open = true;
+    if (isNew) $("new-app").hidden = document.querySelectorAll("#app-list form").length >= account.max_apps;
+    toast(isNew ? "Created. Copy the ID and secret into your backend" : "Saved");
+  });
+  return f;
+}
+
+$("new-app").onclick = () => {
+  $("new-app").hidden = true;
+  const f = appForm(null);
+  $("app-list").append(f);
+  f.elements.name.focus();
 };
+
+onSubmit(loginForm, async () => {
+  const email = loginForm.elements.email.value.trim();
+  await api("/api/login", { method: "POST", body: JSON.stringify({ email }) });
+  $("code-email").textContent = email;
+  loginForm.hidden = true;
+  codeForm.hidden = false;
+  codeForm.reset();
+  codeForm.elements.code.focus();
+});
+onSubmit(codeForm, async () => {
+  const body = { email: $("code-email").textContent, code: codeForm.elements.code.value };
+  await api("/api/login/verify", { method: "POST", body: JSON.stringify(body) });
+  await loadApps();
+});
+$("code-back").onclick = () => signedIn(false);
+$("logout").onclick = async () => { await api("/api/logout", { method: "POST" }); signedIn(false); };
+loadApps();
 
 // Links to a collapsed reference section (#sms) open it.
 const openTarget = () => { const d = document.getElementById(location.hash.slice(1)); if (d?.tagName === "DETAILS") d.open = true; };
