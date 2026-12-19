@@ -89,6 +89,24 @@ Once the gateway admin switches storage on for our app, we get a private space o
 
 Names use letters, digits, `.`, `_`, `-`, and `/` for folders. Status codes: 403 storage not switched on, 413 file over 10 MB, 507 over quota.
 
+## Sending email (only if this project needs it)
+
+Once the gateway admin switches email on for our app, the gateway sends HTML email for us from any address ending in `@asumics.online`. From the backend, with the same `X-App-Secret` header:
+
+```
+POST https://kit.mesorablocks.online/api/apps/<app_id>/email
+X-App-Secret: <the same secret as USSD_GATEWAY_SECRET>
+Content-Type: application/json
+
+{ "to": "ama@example.com", "subject": "Your receipt", "html": "<p>Thanks, Ama.</p>",
+  "text": "Thanks, Ama.", "from_name": "AutoCare", "from_email": "receipts@asumics.online" }
+```
+
+- `to` is one address or a list of up to 10. `text`, `from_name` and `from_email` are optional; the default sender is the app's name at `no-reply@asumics.online`.
+- 100 recipients per app per day. Send an `Idempotency-Key` header (for example the order ID) when retrying, so a repeat doesn't send twice.
+- Status codes: 403 email not switched on, 422 bad address or sender (the `detail` says why), 429 daily limit used up, 502 provider failed. Handle these without crashing.
+- Never send email for `simulated: true` requests, and never inside the 4-second USSD reply.
+
 ## Tests
 
 Add tests for:

@@ -51,6 +51,11 @@ R2_ACCESS_KEY_ID = os.environ.get("R2_ACCESS_KEY_ID", "")
 R2_SECRET_ACCESS_KEY = os.environ.get("R2_SECRET_ACCESS_KEY", "")
 STORAGE_QUOTA_MB = int(os.environ.get("STORAGE_QUOTA_MB", "100"))  # per app
 MAX_FILE_MB = 10
+VMS_API_URL = os.environ.get("VMS_API_URL", "https://vms-api.votex365.com/api/v1")
+VMS_API_KEY = os.environ.get("VMS_API_KEY", "")
+# Domains verified in VMS that apps may send from, e.g. "asumics.online"; the first is the default
+EMAIL_DOMAINS = [d.strip().lower() for d in os.environ.get("EMAIL_DOMAINS", "").split(",") if d.strip()]
+EMAIL_DAILY_LIMIT = int(os.environ.get("EMAIL_DAILY_LIMIT", "100"))  # recipients per app per day, it's our credit
 
 db = sqlite3.connect(DB_PATH, isolation_level=None, check_same_thread=False)
 db.row_factory = sqlite3.Row
@@ -66,6 +71,10 @@ if "sms" not in {r["name"] for r in db.execute("pragma table_info(apps)")}:
     db.execute("update apps set sms = 1 where status = 'live'")
 if "storage" not in {r["name"] for r in db.execute("pragma table_info(apps)")}:
     db.execute("alter table apps add column storage integer not null default 0")
+if "email" not in {r["name"] for r in db.execute("pragma table_info(apps)")}:
+    db.execute("alter table apps add column email integer not null default 0")
+db.execute("create table if not exists emails(app_id text not null, recipients integer not null, ok integer not null,"
+           " email_id text, created_at text not null)")
 db.execute("create table if not exists files(app_id text not null, name text not null, size integer not null,"
            " content_type text not null, created_at text not null, primary key (app_id, name))")
 db.execute("create table if not exists sms(app_id text not null, msisdn text not null, ok integer not null,"
@@ -269,7 +278,7 @@ class AppUpdate(BaseModel):
 
 def public(a: sqlite3.Row) -> dict:
     return {k: a[k] for k in ("id", "name", "team", "contact", "url", "format", "option", "status")} | {
-        "sms": bool(a["sms"]), "storage": bool(a["storage"])}
+        "sms": bool(a["sms"]), "storage": bool(a["storage"]), "email": bool(a["email"])}
 
 
 async def validate(url: str | None, fmt: str | None):
@@ -348,9 +357,9 @@ async def admin_live(app_id: str, body: Approve, authorization: str = Header("")
 
 @app.post("/api/admin/apps/{app_id}/{feature}/{state}")
 async def admin_feature(app_id: str, feature: str, state: str, authorization: str = Header("")):
-    """SMS and storage are switched on per app, separately from the menu, so they need no slot."""
+    """SMS, storage and email are switched on per app, separately from the menu, so they need no slot."""
     admin(authorization)
-    if feature not in ("sms", "storage") or state not in ("on", "off") or get_app(app_id) is None:
+    if feature not in ("sms", "storage", "email") or state not in ("on", "off") or get_app(app_id) is None:
         raise HTTPException(404)
     db.execute(f"update apps set {feature} = ? where id = ?", (int(state == "on"), app_id))  # feature is whitelisted
     return public(get_app(app_id))
@@ -407,6 +416,71 @@ async def send_sms(app_id: str, body: SmsIn, x_app_secret: str = Header()):
         log.warning("sms for app %s failed: nalo status %r", app_id, data.get("status"))
         raise HTTPException(502, "SMS provider rejected the message")
     return {"sent": True, "job_id": data.get("job_id"), "remaining_today": SMS_DAILY_LIMIT - sent - 1}
+
+
+# ---------- Email (VMS) ----------
+
+EMAIL = re.compile(r"[^@\s<>\"',;]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+
+
+class EmailIn(BaseModel):
+    to: str | list[str]
+    subject: str = Field(min_length=1, max_length=200)
+    html: str = Field(min_length=1, max_length=200_000)
+    text: str | None = Field(None, max_length=100_000)  # plain-text copy for mail apps that skip HTML
+    from_name: str | None = Field(None, max_length=60)
+    from_email: str | None = Field(None, max_length=100)  # must be on one of EMAIL_DOMAINS
+
+
+@app.post("/api/apps/{app_id}/email")
+async def send_email(app_id: str, body: EmailIn, x_app_secret: str = Header(),
+                     idempotency_key: str | None = Header(None, max_length=100)):
+    a = owned(app_id, x_app_secret)
+    if not a["email"] or a["status"] == "disabled":  # only apps we switched on spend our VMS credit
+        raise HTTPException(403, "Email isn't switched on for this app")
+    to = [body.to] if isinstance(body.to, str) else body.to
+    to = [t.strip() for t in to]
+    if not 1 <= len(to) <= 10 or not all(EMAIL.fullmatch(t) for t in to):
+        raise HTTPException(422, "to must be 1 to 10 email addresses")
+    if not VMS_API_KEY or not EMAIL_DOMAINS:
+        raise HTTPException(503, "Email is not set up on the gateway")
+    sender = (body.from_email or f"no-reply@{EMAIL_DOMAINS[0]}").strip().lower()
+    if not EMAIL.fullmatch(sender) or sender.rsplit("@", 1)[1] not in EMAIL_DOMAINS:
+        raise HTTPException(422, f"from_email must end in @{' or @'.join(EMAIL_DOMAINS)}")
+    name = (body.from_name or a["name"]).strip()
+    if not name or any(ch in name for ch in '<>"\r\n'):  # it goes into a mail header
+        raise HTTPException(422, "from_name can't contain < > \" or line breaks")
+    today = datetime.now(UTC).date().isoformat()
+    sent = db.execute("select coalesce(sum(recipients), 0) from emails where app_id = ? and ok = 1"
+                      " and created_at >= ?", (app_id, today)).fetchone()[0]
+    if sent + len(to) > EMAIL_DAILY_LIMIT:
+        raise HTTPException(429, f"Daily limit of {EMAIL_DAILY_LIMIT} recipients reached")
+    # ponytail: count-then-send isn't atomic, so parallel calls can overshoot the limit by a few
+    payload = {"from": f"{name} <{sender}>", "to": to, "subject": body.subject, "html": body.html}
+    if body.text:
+        payload["text"] = body.text
+    headers = {"Authorization": f"Bearer {VMS_API_KEY}"}
+    if idempotency_key:  # VMS returns the first result for a repeat, so retries don't send twice
+        headers["Idempotency-Key"] = f"{app_id}:{idempotency_key}"
+    try:
+        r = await client.post(f"{VMS_API_URL}/emails", json=payload, headers=headers, timeout=15)
+        data = r.json()
+    except (httpx.HTTPError, ValueError):
+        r, data = None, {}
+    ok = r is not None and r.status_code in (200, 201, 202)
+    db.execute("insert into emails(app_id, recipients, ok, email_id, created_at) values (?,?,?,?,?)",
+               (app_id, len(to), int(ok), data.get("id") if ok else None,
+                datetime.now(UTC).isoformat(timespec="seconds")))
+    if not ok:
+        status = r.status_code if r is not None else None
+        log.warning("email for app %s failed: vms status %r", app_id, status)
+        err = data.get("error") if isinstance(data, dict) else None
+        msg = err.get("message") if isinstance(err, dict) else None
+        if status in (400, 404, 409, 422) and msg:  # their request was wrong; tell them why
+            raise HTTPException(422, f"Email provider refused it: {msg}")
+        raise HTTPException(502, "Email provider rejected the message")
+    return {"sent": True, "id": data.get("id"), "recipients": data.get("recipients", []),
+            "remaining_today": EMAIL_DAILY_LIMIT - sent - len(to)}
 
 
 # ---------- Storage (Cloudflare R2, S3 API) ----------

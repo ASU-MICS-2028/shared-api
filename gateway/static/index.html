@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Shared toolkit · USSD, SMS and storage for class projects</title>
-<meta name="description" content="USSD, SMS and file storage for every class project, with one app ID and secret.">
+<title>Shared toolkit · USSD, SMS, storage and email for class projects</title>
+<meta name="description" content="USSD, SMS, file storage and email for every class project, with one app ID and secret.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Figtree:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=VT323&display=swap" rel="stylesheet">
@@ -31,6 +31,7 @@
         <li><span class="kit-name">USSD</span><span class="kit-code" data-code>*920*260#</span></li>
         <li><span class="kit-name">SMS</span><span class="kit-val">to any Ghana number</span></li>
         <li><span class="kit-name">Storage</span><span class="kit-val">files up to 10 MB</span></li>
+        <li><span class="kit-name">Email</span><span class="kit-val">HTML, from @asumics.online</span></li>
       </ul>
       <p class="lede reveal">Plug your project in with one app ID and secret, and never touch our code.</p>
       <div class="actions reveal">
@@ -64,7 +65,7 @@
     <ol>
       <li><span class="num">01</span><h2>Build</h2><p><button type="button" class="link" data-copy-prompt>Copy the agent prompt</button> into your project, or read the <a href="#docs">docs</a>.</p></li>
       <li><span class="num">02</span><h2>Register</h2><p>Add your endpoint below and try it on the phone above.</p></li>
-      <li><span class="num">03</span><h2>Go live</h2><p><a href="https://github.com/ASU-MICS-2028/shared-api/issues">Open an issue</a>. Ask for a menu number, <a href="#sms">SMS</a>, <a href="#storage">storage</a>, or any mix.</p></li>
+      <li><span class="num">03</span><h2>Go live</h2><p><a href="https://github.com/ASU-MICS-2028/shared-api/issues">Open an issue</a>. Ask for a menu number, <a href="#sms">SMS</a>, <a href="#storage">storage</a>, <a href="#email">email</a>, or any mix.</p></li>
     </ol>
   </section>
 
@@ -164,6 +165,34 @@ DELETE /api/apps/&lt;app_id&gt;/files/receipts/r1.pdf</code></pre>
           <tr><td><code>507</code></td><td>It would take you over your 100 MB.</td></tr>
         </tbody>
       </table>
+    </details>
+
+    <details class="doc" id="email">
+      <summary><span class="tag">Email</span>Send an email</summary>
+      <p>Ask for email in your go-live issue. Once it's on, send HTML email from any address ending in <code>@asumics.online</code>, with your own sender name. Up to 10 recipients per email and 100 recipients per app per day.</p>
+<pre><code>POST https://kit.mesorablocks.online/api/apps/&lt;app_id&gt;/email
+X-App-Secret: &lt;your secret&gt;
+
+{
+  "to": "ama@example.com",
+  "subject": "Your receipt for order 1042",
+  "html": "&lt;p&gt;Thanks, Ama. We have your order.&lt;/p&gt;",
+  "text": "Thanks, Ama. We have your order.",
+  "from_name": "AutoCare",
+  "from_email": "receipts@asumics.online"
+}</code></pre>
+      <p><code>to</code> can be one address or a list. <code>text</code>, <code>from_name</code> and <code>from_email</code> are optional: without them the email comes from your app's name at <code>no-reply@asumics.online</code>. Retrying after a timeout? Send an <code>Idempotency-Key</code> header (say, your order ID) and a repeat won't send a second email.</p>
+      <p>You get back <code>{"sent": true, "id": "…", "recipients": [{"address": "ama@example.com", "status": "sent"}], "remaining_today": 99}</code>.</p>
+      <table>
+        <thead><tr><th>Status</th><th>Means</th></tr></thead>
+        <tbody>
+          <tr><td><code>403</code></td><td>Email isn't switched on for your app yet, or the app is disabled.</td></tr>
+          <tr><td><code>422</code></td><td>A bad address, a sender outside <code>@asumics.online</code>, or the provider refused it (the message says why).</td></tr>
+          <tr><td><code>429</code></td><td>You've used today's 100 recipients. It resets at midnight UTC.</td></tr>
+          <tr><td><code>502</code></td><td>The email provider failed. It doesn't count towards your limit.</td></tr>
+        </tbody>
+      </table>
+      <p>Call it from your backend only, so the secret stays private. Don't send email for <code>simulated</code> sessions.</p>
     </details>
   </section>
 

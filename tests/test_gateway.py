@@ -12,7 +12,7 @@ os.environ.update(
     SERVICE_CODE="*920*260#", NALO_PATH_TOKEN="tok", ADMIN_TOKEN="adm",
     NALO_SMS_API_KEY="key", NALO_SMS_SENDER_ID="Class", SMS_DAILY_LIMIT="2",
     R2_ENDPOINT="https://r2.example", R2_BUCKET="b", R2_ACCESS_KEY_ID="k", R2_SECRET_ACCESS_KEY="s",
-    STORAGE_QUOTA_MB="1",
+    STORAGE_QUOTA_MB="1", VMS_API_KEY="vk", EMAIL_DOMAINS="asumics.online", EMAIL_DAILY_LIMIT="3",
 )
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -33,6 +33,13 @@ def fake_app(request: httpx.Request) -> httpx.Response:
     if request.url.host == "sms.nalosolutions.com":
         bad = body["message"] == "fail"
         return httpx.Response(200, json={"status": "1025" if bad else "1701", "job_id": "J1"})
+    if request.url.host == "vms-api.votex365.com":
+        if "bad@x.com" in body["to"]:
+            return httpx.Response(422, json={"error": {"message": "bad@x.com has bounced before"}})
+        if "down@x.com" in body["to"]:
+            return httpx.Response(500)
+        return httpx.Response(202, json={"id": "E1", "credits_remaining": 9,
+                                         "recipients": [{"address": t, "status": "sent"} for t in body["to"]]})
     if request.url.host == "down":
         return httpx.Response(500)
     if request.url.host == "nalo":
@@ -80,6 +87,7 @@ def reset():
     main.db.execute("delete from apps")
     main.db.execute("delete from sms")
     main.db.execute("delete from files")
+    main.db.execute("delete from emails")
     main.s3.objects.clear()
     main.sessions.clear()
     calls.clear()
@@ -265,3 +273,43 @@ def test_storage_is_private_bounded_and_named_safely():
     assert files(AC, "put", "big.bin", content=b"x" * 900_000).status_code == 201  # replacing doesn't double count
     c.post(f"/api/admin/apps/{AC['id']}/storage/off", headers=ADMIN)
     assert files(AC).status_code == 403
+
+
+def email(app, secret=None, headers=None, **kw):
+    body = {"to": "ama@example.com", "subject": "Your receipt", "html": "<p>Thanks, Ama.</p>"} | kw
+    return c.post(f"/api/apps/{app['id']}/email", json=body,
+                  headers={"X-App-Secret": secret or app["secret"], **(headers or {})})
+
+
+def test_email_sends_through_vms_with_daily_limit():
+    assert email(AC).status_code == 403  # not switched on yet
+    c.post(f"/api/admin/apps/{AC['id']}/email/on", headers=ADMIN)
+    r = email(AC, from_name="AutoCare Receipts", from_email="Orders@asumics.online", text="Thanks, Ama.",
+              headers={"Idempotency-Key": "order-1042"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"sent": True, "id": "E1", "recipients": [{"address": "ama@example.com", "status": "sent"}],
+                        "remaining_today": 2}
+    req, body = calls[-1]
+    assert req.headers["Authorization"] == "Bearer vk" and req.headers["Idempotency-Key"] == f"{AC['id']}:order-1042"
+    assert body == {"from": "AutoCare Receipts <orders@asumics.online>", "to": ["ama@example.com"],
+                    "subject": "Your receipt", "html": "<p>Thanks, Ama.</p>", "text": "Thanks, Ama."}
+    email(AC)
+    assert calls[-1][1]["from"] == "AutoCare <no-reply@asumics.online>"  # defaults: app name, no-reply@
+    assert email(AC, to="down@x.com").status_code == 502  # failed sends don't count
+    assert email(AC, to=["a@x.com", "b@x.com"]).status_code == 429  # 2 sent + 2 recipients > 3
+    assert email(AC, to="a@x.com").status_code == 200
+
+
+def test_email_checks_sender_recipients_and_owner():
+    c.post(f"/api/admin/apps/{AC['id']}/email/on", headers=ADMIN)
+    assert email(AC, secret="wrong").status_code == 404
+    assert email(AT).status_code == 403  # another app, switch off
+    for bad in ({"from_email": "ceo@gmail.com"}, {"from_email": "x@asumics.online.evil.com"},
+                {"from_name": "Bank <x@y.com>"}, {"from_name": "A\r\nBcc: z@y.com"},
+                {"to": "not-an-email"}, {"to": []}, {"to": [f"p{i}@x.com" for i in range(11)]}):
+        assert email(AC, **bad).status_code == 422, bad
+    r = email(AC, to="bad@x.com")
+    assert r.status_code == 422 and "bounced" in r.json()["detail"]
+    assert not any(b.get("to") in (["not-an-email"], []) for _, b in calls)
+    c.post(f"/api/admin/apps/{AC['id']}/disabled", headers=ADMIN)
+    assert email(AC).status_code == 403

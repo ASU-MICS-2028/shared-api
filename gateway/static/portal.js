@@ -113,7 +113,7 @@ function fill(a) {
   ed.name.value = a.name;
   ed.url.value = a.url;
   ed.format.value = a.format;
-  $("edit-status").textContent = (a.status === "live" ? `live · option ${a.option}` : a.status) + (a.sms ? " · SMS on" : "") + (a.storage ? " · storage on" : "");
+  $("edit-status").textContent = (a.status === "live" ? `live · option ${a.option}` : a.status) + (a.sms ? " · SMS on" : "") + (a.storage ? " · storage on" : "") + (a.email ? " · email on" : "");
 }
 
 $("edit-form").onsubmit = async (e) => {
