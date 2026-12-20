@@ -1,0 +1,128 @@
+import { useEffect } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { agentPrompt, bytes } from "../api";
+import { useInfo } from "../info";
+import { CopyButton } from "../ui";
+import { PublicPage } from "./Public";
+
+const sections = [
+  ["start", "Quick start"],
+  ["ussd", "USSD: request and reply"],
+  ["verify", "USSD: verify it's really us"],
+  ["sms", "SMS"],
+  ["storage", "Storage"],
+  ["email", "Email"],
+];
+
+function Codes({ rows }: { rows: [string, string][] }) {
+  return (
+    <table className="doc-table">
+      <thead><tr><th style={{ width: "18%" }}>Status</th><th>Means</th></tr></thead>
+      <tbody>{rows.map(([c, m]) => <tr key={c}><td><code>{c}</code></td><td>{m}</td></tr>)}</tbody>
+    </table>
+  );
+}
+
+export default function Docs() {
+  const { limits, service_code } = useInfo();
+  const { hash } = useLocation();
+  useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [hash]);
+  const storage = bytes(limits.storage_bytes), file = bytes(limits.file_bytes);
+
+  return (
+    <PublicPage>
+      <div className="docs">
+        <nav className="docs-nav" aria-label="Docs">
+          {sections.map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+        </nav>
+
+        <article className="docs-body">
+          <section id="start">
+            <h1>Docs</h1>
+            <p>Sign in, add your app, tick what it uses, and call the toolkit from your backend with your app ID and secret. The agent prompt has everything on this page in a form your AI coding tool can follow.</p>
+            <div className="actions">
+              <CopyButton text={agentPrompt} label="Agent prompt">Copy agent prompt</CopyButton>
+              <a className="btn btn-secondary" href="/agent.md">Read it</a>
+              <Link className="btn btn-primary" to="/sign-in">Sign in</Link>
+            </div>
+          </section>
+
+          <section id="ussd">
+            <h2>USSD: request and reply</h2>
+            <p>When someone picks your app on <code>{service_code}</code>, we <code>POST</code> JSON to your URL for each screen. <code>path</code> is everything typed since your app was chosen, <code>[]</code> on your first screen.</p>
+            <pre className="code">{`{ "session_id": "nalo:8f2c…", "phone": "233201234567", "network": "MTN",
+  "input": "2", "path": ["1", "2"], "simulated": false }`}</pre>
+            <p>Reply within <strong>4 seconds</strong>, in under <strong>160 characters</strong>:</p>
+            <pre className="code">{`{ "message": "1. Brakes\\n2. Battery", "end": false }`}</pre>
+            <p>Your URL must be public https. <code>simulated: true</code> means the phone number may be made up, so do nothing real for it. Keeping an existing Africa's Talking or Nalo endpoint? Pick its format on your app.</p>
+          </section>
+
+          <section id="verify">
+            <h2>USSD: verify it's really us</h2>
+            <p><code>X-USSD-Signature</code> is the hex HMAC-SHA256 of <code>X-USSD-Timestamp + "." + raw body</code>, made with your secret. Reject the request if it doesn't match or is more than 5 minutes old.</p>
+            <pre className="code">{`def is_from_gateway(secret, timestamp, signature, raw_body):
+    if abs(time.time() - int(timestamp)) > 300:
+        return False
+    expected = hmac.new(secret, timestamp.encode() + b"." + raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature)`}</pre>
+          </section>
+
+          <section id="sms">
+            <h2>SMS</h2>
+            <p>Switch SMS on for your app; it doesn't need a menu number. Ghana numbers only, up to 459 characters, and {limits.sms_daily} SMS per app per day.</p>
+            <pre className="code">{`POST https://kit.asumics.online/api/apps/<app_id>/sms
+X-App-Secret: <your secret>
+
+{ "to": "0241234567", "message": "Your booking is confirmed." }`}</pre>
+            <p>You get back <code>{`{"sent": true, "job_id": "…", "remaining_today": ${limits.sms_daily - 1}}`}</code>.</p>
+            <Codes rows={[
+              ["403", "SMS isn't switched on for your app."],
+              ["422", "Not a Ghana number, or the message is empty or too long."],
+              ["429", `You've sent today's ${limits.sms_daily}. It resets at midnight UTC.`],
+              ["502", "The SMS provider rejected it. It doesn't count towards your limit."],
+            ]} />
+            <p>Call it from your backend only, never from a browser or app, so the secret stays private. Don't send SMS for <code>simulated</code> sessions.</p>
+          </section>
+
+          <section id="storage">
+            <h2>Storage</h2>
+            <p>Switch Storage on for your app. It gets its own private space, up to {storage}, with files up to {file}. Call these from your backend with <code>X-App-Secret</code>:</p>
+            <pre className="code">{`PUT    /api/apps/<app_id>/files/receipts/r1.pdf   (the file is the request body)
+GET    /api/apps/<app_id>/files                    (list, with space used)
+GET    /api/apps/<app_id>/files/receipts/r1.pdf   (a download link)
+DELETE /api/apps/<app_id>/files/receipts/r1.pdf`}</pre>
+            <p>Set <code>Content-Type</code> on upload. The download link works for 15 minutes, so you can hand it straight to a browser or app. Uploading to a name that exists replaces the file. Names use letters, digits, <code>.</code> <code>_</code> <code>-</code>, and <code>/</code> for folders.</p>
+            <Codes rows={[
+              ["403", "Storage isn't switched on for your app."],
+              ["413", `The file is over ${file}.`],
+              ["507", `It would take you over your ${storage}.`],
+            ]} />
+          </section>
+
+          <section id="email">
+            <h2>Email</h2>
+            <p>Switch Email on for your app, then send HTML email from any address ending in <code>@asumics.online</code>, with your own sender name. Up to 10 recipients per email and {limits.email_daily} recipients per app per day.</p>
+            <pre className="code">{`POST https://kit.asumics.online/api/apps/<app_id>/email
+X-App-Secret: <your secret>
+
+{
+  "to": "ama@example.com",
+  "subject": "Your receipt for order 1042",
+  "html": "<p>Thanks, Ama. We have your order.</p>",
+  "text": "Thanks, Ama. We have your order.",
+  "from_name": "AutoCare",
+  "from_email": "receipts@asumics.online"
+}`}</pre>
+            <p><code>to</code> can be one address or a list. <code>text</code>, <code>from_name</code> and <code>from_email</code> are optional: without them the email comes from your app's name at <code>no-reply@asumics.online</code>. Retrying after a timeout? Send an <code>Idempotency-Key</code> header (say, your order ID) and a repeat won't send a second email.</p>
+            <Codes rows={[
+              ["403", "Email isn't switched on for your app."],
+              ["422", "A bad address, a sender outside @asumics.online, or the provider refused it (the message says why)."],
+              ["429", `You've used today's ${limits.email_daily} recipients. It resets at midnight UTC.`],
+              ["502", "The email provider failed. It doesn't count towards your limit."],
+            ]} />
+          </section>
+        </article>
+      </div>
+    </PublicPage>
+  );
+}
