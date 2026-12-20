@@ -2,17 +2,18 @@ import { useEffect } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { agentPrompt, bytes } from "../api";
 import { useInfo } from "../info";
-import { CopyButton } from "../ui";
+import { CopyButton, Icon, type IconName } from "../ui";
 import { PublicPage } from "./Public";
 
-const sections = [
-  ["start", "Quick start"],
-  ["ussd", "USSD: request and reply"],
-  ["verify", "USSD: verify it's really us"],
-  ["sms", "SMS"],
-  ["storage", "Storage"],
-  ["email", "Email"],
+const sections: [string, string, IconName][] = [
+  ["start", "Start", "quick"],
+  ["ussd", "USSD", "ussd"],
+  ["verify", "Verify requests", "shield"],
+  ["sms", "SMS", "sms"],
+  ["storage", "Storage", "storage"],
+  ["email", "Email", "email"],
 ];
+const H = ({ icon, children }: { icon: IconName; children: string }) => <h2><span className="icon-tile"><Icon name={icon} /></span>{children}</h2>;
 
 function Codes({ rows }: { rows: [string, string][] }) {
   return (
@@ -33,22 +34,23 @@ export default function Docs() {
     <PublicPage>
       <div className="docs">
         <nav className="docs-nav" aria-label="Docs">
-          {sections.map(([id, label]) => <a key={id} href={`#${id}`}>{label}</a>)}
+          {sections.map(([id, label, icon]) => <a key={id} href={`#${id}`}><Icon name={icon} />{label}</a>)}
         </nav>
 
         <article className="docs-body">
           <section id="start">
             <h1>Docs</h1>
-            <p>Sign in, add your app, tick what it uses, and call the toolkit from your backend with your app ID and secret. The agent prompt has everything on this page in a form your AI coding tool can follow.</p>
+            <p>Every call goes from your backend, with your app ID in the path and your secret in <code>X-App-Secret</code>. The agent prompt holds this whole page for your AI coding tool.</p>
             <div className="actions">
-              <CopyButton text={agentPrompt} label="Agent prompt">Copy agent prompt</CopyButton>
-              <a className="btn btn-secondary" href="/agent.md">Read it</a>
+              <CopyButton text={agentPrompt} label="Agent prompt">Agent prompt</CopyButton>
+              <a className="btn btn-secondary" href="/agent.md"><Icon name="file" />agent.md</a>
               <Link className="btn btn-primary" to="/sign-in">Sign in</Link>
             </div>
           </section>
 
           <section id="ussd">
-            <h2>USSD: request and reply</h2>
+            <H icon="ussd">USSD</H>
+            <div className="facts"><span className="fact"><Icon name="clock" size={14} />Reply in 4 s</span><span className="fact"><Icon name="hash" size={14} />160 characters</span><span className="fact"><Icon name="globe" size={14} />Public https</span></div>
             <p>When someone picks your app on <code>{service_code}</code>, we <code>POST</code> JSON to your URL for each screen. <code>path</code> is everything typed since your app was chosen, <code>[]</code> on your first screen.</p>
             <pre className="code">{`{ "session_id": "nalo:8f2c…", "phone": "233201234567", "network": "MTN",
   "input": "2", "path": ["1", "2"], "simulated": false }`}</pre>
@@ -58,7 +60,7 @@ export default function Docs() {
           </section>
 
           <section id="verify">
-            <h2>USSD: verify it's really us</h2>
+            <H icon="shield">Verify requests</H>
             <p><code>X-USSD-Signature</code> is the hex HMAC-SHA256 of <code>X-USSD-Timestamp + "." + raw body</code>, made with your secret. Reject the request if it doesn't match or is more than 5 minutes old.</p>
             <pre className="code">{`def is_from_gateway(secret, timestamp, signature, raw_body):
     if abs(time.time() - int(timestamp)) > 300:
@@ -68,7 +70,8 @@ export default function Docs() {
           </section>
 
           <section id="sms">
-            <h2>SMS</h2>
+            <H icon="sms">SMS</H>
+            <div className="facts"><span className="fact"><Icon name="gauge" size={14} />{limits.sms_daily} a day per app</span><span className="fact"><Icon name="hash" size={14} />459 characters</span><span className="fact"><Icon name="globe" size={14} />Ghana numbers</span></div>
             <p>Switch SMS on for your app; it doesn't need a menu number. Ghana numbers only, up to 459 characters, and {limits.sms_daily} SMS per app per day.</p>
             <pre className="code">{`POST https://kit.asumics.online/api/apps/<app_id>/sms
 X-App-Secret: <your secret>
@@ -85,7 +88,8 @@ X-App-Secret: <your secret>
           </section>
 
           <section id="storage">
-            <h2>Storage</h2>
+            <H icon="storage">Storage</H>
+            <div className="facts"><span className="fact"><Icon name="storage" size={14} />{storage} per app</span><span className="fact"><Icon name="file" size={14} />{file} a file</span><span className="fact"><Icon name="chain" size={14} />15-minute links</span></div>
             <p>Switch Storage on for your app. It gets its own private space, up to {storage}, with files up to {file}. Call these from your backend with <code>X-App-Secret</code>:</p>
             <pre className="code">{`PUT    /api/apps/<app_id>/files/receipts/r1.pdf   (the file is the request body)
 GET    /api/apps/<app_id>/files                    (list, with space used)
@@ -100,7 +104,8 @@ DELETE /api/apps/<app_id>/files/receipts/r1.pdf`}</pre>
           </section>
 
           <section id="email">
-            <h2>Email</h2>
+            <H icon="email">Email</H>
+            <div className="facts"><span className="fact"><Icon name="gauge" size={14} />{limits.email_daily} recipients a day</span><span className="fact"><Icon name="inbox" size={14} />10 per email</span><span className="fact"><Icon name="email" size={14} />@asumics.online</span></div>
             <p>Switch Email on for your app, then send HTML email from any address ending in <code>@asumics.online</code>, with your own sender name. Up to 10 recipients per email and {limits.email_daily} recipients per app per day.</p>
             <pre className="code">{`POST https://kit.asumics.online/api/apps/<app_id>/email
 X-App-Secret: <your secret>

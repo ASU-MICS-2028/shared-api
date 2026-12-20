@@ -768,6 +768,9 @@ async def health():
 @app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
 async def portal_pages(path: str, request: Request):
     """Unknown paths stay 404 for every method, so this catch-all never hides a mistyped API call."""
-    if request.method not in ("GET", "HEAD") or not PAGE_PATHS.fullmatch(path):
+    if request.method not in ("GET", "HEAD") or path.startswith(("api/", "static/", "ussd/", "simulator/")) or ".." in path:
         raise HTTPException(404, "Not found")
-    return portal_page()
+    page = portal_page()
+    if not PAGE_PATHS.fullmatch(path):
+        page.status_code = 404  # still the portal, so people see its own "nothing here" page
+    return page

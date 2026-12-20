@@ -1,40 +1,38 @@
 import { useState } from "react";
-import { ButtonLink, Icon, PageHead } from "../../ui";
+import { ButtonLink, Icon, PageHead, type IconName } from "../../ui";
 import { useConsole } from "./Layout";
-import { AppCard, NewAppCard, features, useUsage } from "./shared";
+import { AppCard, FEATURES, NewAppCard, has, useUsage } from "./shared";
 
-const filters = ["All", "USSD", "SMS", "Storage", "Email"];
+type Filter = "all" | (typeof FEATURES)[number][0];
 
 export default function Apps() {
   const { me } = useConsole();
   const usage = useUsage();
-  const [filter, setFilter] = useState("All");
+  const [filter, setFilter] = useState<Filter>("all");
   const byId = new Map(usage?.apps.map((a) => [a.id, a]));
-  const shown = me.apps.filter((a) => filter === "All" || features(a).includes(filter));
+  const shown = me.apps.filter((a) => filter === "all" || has(a, filter));
   const left = me.max_apps - me.apps.length;
+  const filters: [Filter, string, IconName][] = [["all", "All", "apps"], ...FEATURES];
 
   return (
     <>
-      <PageHead title="Apps" sub={`${me.apps.length} of ${me.max_apps} apps`}
-        actions={left > 0 && <ButtonLink to="/console/apps/new" kind="primary"><Icon name="plus" size={14} />New app</ButtonLink>} />
-      <div className="tabs" role="tablist" aria-label="Filter apps">
-        {filters.map((f) => {
-          const count = f === "All" ? me.apps.length : me.apps.filter((a) => features(a).includes(f)).length;
+      <PageHead title="Apps" sub={`${me.apps.length} of ${me.max_apps}`}
+        actions={left > 0 && <ButtonLink to="/console/apps/new" kind="primary" icon="plus">New app</ButtonLink>} />
+      <div className="tabs" role="tablist" aria-label="Filter by service">
+        {filters.map(([f, label, icon]) => {
+          const count = f === "all" ? me.apps.length : me.apps.filter((a) => has(a, f)).length;
           return (
             <button key={f} role="tab" aria-selected={filter === f} className={`tab ${filter === f ? "on" : ""}`} onClick={() => setFilter(f)}>
-              {f} {count}
+              <Icon name={icon} />{label}<span className="count">{count}</span>
             </button>
           );
         })}
       </div>
       <div className="grid3">
-        {shown.map((a) => {
-          const u = byId.get(a.id);
-          return <AppCard key={a.id} app={a} line={u && `${u.sms_today} SMS today · ${u.emails_today} emails · ${u.files} files`} />;
-        })}
-        {filter === "All" && left > 0 && <NewAppCard left={left} />}
+        {shown.map((a) => <AppCard key={a.id} app={a} usage={byId.get(a.id)} />)}
+        {filter === "all" && left > 0 && <NewAppCard left={left} />}
       </div>
-      {shown.length === 0 && filter !== "All" && <p className="muted">None of your apps use {filter} yet.</p>}
+      {shown.length === 0 && filter !== "all" && <p className="muted">None of your apps use this yet.</p>}
     </>
   );
 }

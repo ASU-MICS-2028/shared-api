@@ -2,12 +2,12 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink, useParams } from "react-router-dom";
 import { agentPrompt, api, bytes, patch, post, when, type Activity, type App, type Format } from "../../api";
 import { useInfo } from "../../info";
-import { Banner, Bar, Card, Chip, CopyButton, Field, PageHead, Simulator, Toggle, useToast } from "../../ui";
+import { Banner, Bar, Card, Chip, CopyButton, Field, Icon, PageHead, Simulator, Stat, Toggle, useToast, type IconName } from "../../ui";
 import { useConsole } from "./Layout";
 import { formats } from "./NewApp";
 import { appStatus } from "./shared";
 
-const TABS = [["", "Overview"], ["ussd", "USSD"], ["sms", "SMS"], ["storage", "Storage"], ["email", "Email"]];
+const TABS: [string, string, IconName][] = [["", "Overview", "home"], ["ussd", "USSD", "ussd"], ["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"]];
 
 export default function AppDetail() {
   const { id = "", tab = "" } = useParams();
@@ -24,13 +24,16 @@ export default function AppDetail() {
 
   return (
     <>
-      <PageHead crumb={<><Link to="/console/apps">Apps</Link> / {app.name}</>}
+      <PageHead crumb={<><Link to="/console/apps">Apps</Link><Icon name="next" size={12} />{app.name}</>}
         title={<span className="row">{app.name} {appStatus(app)}</span>}
         sub={<span className="mono">{app.id}</span>}
-        actions={<CopyButton text={agentPrompt} label="Agent prompt">Copy agent prompt</CopyButton>} />
+        actions={<CopyButton text={agentPrompt} label="Agent prompt">Agent prompt</CopyButton>} />
       <nav className="tabs" aria-label="App sections">
-        {TABS.map(([t, label]) => (
-          <NavLink key={t} end to={`/console/apps/${app.id}${t ? "/" + t : ""}`} className={() => `tab ${tab === t ? "on" : ""}`}>{label}</NavLink>
+        {TABS.map(([t, label, icon]) => (
+          <NavLink key={t} end to={`/console/apps/${app.id}${t ? "/" + t : ""}`} className={() => `tab ${tab === t ? "on" : ""}`}>
+            <Icon name={icon} />{label}
+            {t && t !== "ussd" && <span className={`count`}>{app[t as "sms" | "storage" | "email"] ? "on" : "off"}</span>}
+          </NavLink>
         ))}
       </nav>
       {tab === "" && <Overview app={app} save={save} activity={activity} />}
@@ -59,6 +62,8 @@ function useSaver(save: Save) {
   return { run, error };
 }
 
+const Err = ({ error }: { error: string }) => (error ? <p className="error" role="alert"><Icon name="alert" />{error}</p> : null);
+
 function Overview({ app, save, activity }: { app: App; save: Save; activity: Activity | null }) {
   const { replaceApp } = useConsole();
   const { limits } = useInfo();
@@ -69,49 +74,64 @@ function Overview({ app, save, activity }: { app: App; save: Save; activity: Act
   const u = activity?.usage;
 
   const rotate = async () => {
-    if (!confirm(`Replace the secret for ${app.name}? The old one stops working at once, so your backend needs the new one.`)) return;
+    if (!confirm(`Replace the secret for ${app.name}? The old one stops working at once.`)) return;
     replaceApp(await post<App>(`/api/apps/${app.id}/secret`));
     setShown(true);
-    toast("New secret ready. Copy it into your backend");
+    toast("New secret ready. Put it in your backend");
   };
+
+  const services: ["sms" | "storage" | "email", string, IconName][] = [["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"]];
 
   return (
     <div className="stack">
       <div className="grid-fixed3">
         <Card className="stack">
-          <h3>Credentials</h3>
-          <Field label="App ID"><div className="copy-field"><code>{app.id}</code><CopyButton text={app.id} label="App ID" /></div></Field>
-          <Field label="Secret · send it from your server only">
-            <div className="copy-field"><code>{shown ? app.secret : "••••••••••••••••"}</code></div>
+          <h3 className="row"><Icon name="key" />Keys</h3>
+          <Field label="App ID"><div className="copy-field"><code>{app.id}</code><CopyButton text={app.id} label="App ID" iconOnly /></div></Field>
+          <Field label="Secret">
+            <div className="copy-field">
+              <code>{shown ? app.secret : "••••••••••••••••"}</code>
+              <button type="button" className="btn btn-secondary btn-icon" onClick={() => setShown(!shown)} aria-label={shown ? "Hide secret" : "Show secret"} title={shown ? "Hide" : "Show"}>
+                <Icon name={shown ? "hide" : "show"} />
+              </button>
+              <CopyButton text={app.secret} label="Secret" iconOnly />
+            </div>
           </Field>
           <div className="row">
-            <button type="button" className="btn btn-secondary" onClick={() => setShown(!shown)}>{shown ? "Hide" : "Show"}</button>
-            <CopyButton text={app.secret} label="Secret" />
-            <button type="button" className="btn btn-danger" onClick={rotate}>Rotate</button>
+            <button type="button" className="btn btn-danger" onClick={rotate}><Icon name="rotate" />Rotate secret</button>
           </div>
-          <p className="muted small">Rotating stops the old secret at once.</p>
+          <p className="muted small note"><Icon name="shield" size={14} />Server-side only. Rotating stops the old one at once.</p>
         </Card>
         <Card className="stack">
-          <h3>Features</h3>
-          {([["sms", "SMS"], ["storage", "Storage"], ["email", "Email"]] as const).map(([k, label]) => (
-            <div className="kv" key={k}><span>{label}</span>
-              <Toggle label={label} checked={app[k]} onChange={(v) => run({ [k]: v }, `${label} ${v ? "on" : "off"}`)} /></div>
-          ))}
-          <div className="kv"><span>USSD</span><Link to={`/console/apps/${app.id}/ussd`}>{app.url ? "Set up" : "Add an endpoint"}</Link></div>
-          {error && <p className="error" role="alert">{error}</p>}
+          <h3 className="row"><Icon name="apps" />Services</h3>
+          <div className="icon-list">
+            {services.map(([k, label, icon]) => (
+              <div className="icon-row" key={k}>
+                <span className="icon-tile"><Icon name={icon} /></span>
+                <span className="row-text">{label}</span>
+                <Toggle label={label} checked={app[k]} onChange={(v) => run({ [k]: v }, `${label} ${v ? "on" : "off"}`)} />
+              </div>
+            ))}
+            <Link className="icon-row" to={`/console/apps/${app.id}/ussd`}>
+              <span className="icon-tile"><Icon name="ussd" /></span>
+              <span className="row-text">USSD<small>{app.url ? (app.option !== null ? `Menu ${app.option}` : "Sandbox") : "No endpoint yet"}</small></span>
+              <Icon name="next" />
+            </Link>
+          </div>
+          <Err error={error} />
         </Card>
         <form className="card stack" onSubmit={(e: FormEvent) => { e.preventDefault(); run({ name }); }}>
-          <h3>Name</h3>
+          <h3 className="row"><Icon name="file" />Name</h3>
           <Field label="App name" hint="Shown on the USSD menu.">
             <input required minLength={2} maxLength={24} value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <button className="btn btn-secondary" disabled={name.trim() === app.name}>Save name</button>
+          <div className="row"><button className="btn btn-secondary" disabled={name.trim() === app.name}><Icon name="save" />Save</button></div>
         </form>
       </div>
       <div className="grid-fixed3">
-        <Card className="stat"><span className="stat-label">SMS today</span><span className="stat-value">{u?.sms_today ?? "–"}<small> / {limits.sms_daily}</small></span><Bar value={u?.sms_today ?? 0} max={limits.sms_daily} tone="accent" /></Card>
-        <Card className="stat"><span className="stat-label">Email recipients today</span><span className="stat-value">{u?.emails_today ?? "–"}<small> / {limits.email_daily}</small></span><Bar value={u?.emails_today ?? 0} max={limits.email_daily} /></Card>
-        <Card className="stat"><span className="stat-label">Storage</span><span className="stat-value">{bytes(u?.storage_bytes ?? 0)}<small> / {bytes(limits.storage_bytes)}</small></span><Bar value={u?.storage_bytes ?? 0} max={limits.storage_bytes} /></Card>
+        <Stat icon="sms" label="SMS today" value={u?.sms_today ?? "–"} of={limits.sms_daily}><Bar value={u?.sms_today ?? 0} max={limits.sms_daily} /></Stat>
+        <Stat icon="email" label="Emails today" value={u?.emails_today ?? "–"} of={limits.email_daily}><Bar value={u?.emails_today ?? 0} max={limits.email_daily} /></Stat>
+        <Stat icon="storage" label="Stored" value={bytes(u?.storage_bytes ?? 0)} of={bytes(limits.storage_bytes)}><Bar value={u?.storage_bytes ?? 0} max={limits.storage_bytes} /></Stat>
       </div>
     </div>
   );
@@ -129,8 +149,15 @@ function Ussd({ app, save }: { app: App; save: Save }) {
   return (
     <div className="split">
       <form className="card stack" onSubmit={(e) => { e.preventDefault(); run({ url, format, option: option === "" ? null : String(option) }); }}>
-        <h3>Endpoint</h3>
-        <Field label="Endpoint URL" hint="Public https. Reply within 4 seconds, in under 160 characters.">
+        {app.option !== null
+          ? <Banner tone="ok" title={`Live as menu ${app.option}`}>Direct dial <span className="mono">{service_code.replace("#", `*${app.option}#`)}</span></Banner>
+          : <Banner tone="info" title="Sandbox">Only the simulator reaches it until you take a menu number.</Banner>}
+        <div className="facts" aria-label="Limits">
+          <span className="fact"><Icon name="clock" size={14} />Reply in 4 s</span>
+          <span className="fact"><Icon name="hash" size={14} />160 characters</span>
+          <span className="fact"><Icon name="shield" size={14} />Public https</span>
+        </div>
+        <Field label="Endpoint URL">
           <input type="url" className="mono" maxLength={300} placeholder="https://your-backend.com/ussd" value={url} onChange={(e) => setUrl(e.target.value)} />
         </Field>
         <Field label="Format">
@@ -138,25 +165,24 @@ function Ussd({ app, save }: { app: App; save: Save }) {
             {formats.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </Field>
-        <Field label="Menu number" hint={<>Empty keeps it a sandbox app you test in the simulator. {taken.length > 0 && `Taken: ${taken.join(", ")}.`}</>}>
-          <input type="number" min={0} max={99} step={1} placeholder="Empty = simulator only" value={option} onChange={(e) => setOption(e.target.value)} />
+        <Field label="Menu number" hint={taken.length > 0 ? `Taken: ${taken.join(", ")}` : undefined}>
+          <input type="number" min={0} max={99} step={1} inputMode="numeric" placeholder="Empty = sandbox" value={option} onChange={(e) => setOption(e.target.value)} />
         </Field>
-        {app.option !== null && <Banner tone="ok" title={`Live as ${app.option}. ${app.name}`}>Anyone can dial <span className="mono">{service_code}</span> and pick it, or dial <span className="mono">{service_code.replace("#", `*${app.option}#`)}</span> straight in.</Banner>}
-        {error && <p className="error" role="alert">{error}</p>}
-        <div className="row"><button className="btn btn-primary">Save</button></div>
+        <Err error={error} />
+        <div className="row"><button className="btn btn-primary"><Icon name="save" />Save</button>
+          <Link to="/docs#ussd" className="link"><Icon name="docs" size={14} />Request format</Link></div>
       </form>
       <div className="side-col stack">
-        <Simulator appId={app.id} caption={`Simulator · ${app.id}`} serviceCode={service_code} />
-        <p className="muted small">With your app ID, Dial goes straight to your app, even without a menu number. Its requests are marked <code>simulated: true</code>.</p>
+        <Simulator appId={app.id} caption={`Dials ${app.name} directly`} serviceCode={service_code} />
       </div>
     </div>
   );
 }
 
 const KIND = {
-  sms: { label: "SMS", doc: "/docs#sms", text: "Send to Ghana numbers from your backend." },
-  storage: { label: "Storage", doc: "/docs#storage", text: "A private space for your app's files." },
-  email: { label: "Email", doc: "/docs#email", text: "Send HTML email from an @asumics.online address." },
+  sms: { label: "SMS", doc: "/docs#sms", icon: "sms", text: "Send to Ghana numbers from your backend." },
+  storage: { label: "Storage", doc: "/docs#storage", icon: "storage", text: "A private space for your app's files." },
+  email: { label: "Email", doc: "/docs#email", icon: "email", text: "HTML email from an @asumics.online address." },
 } as const;
 
 function Service({ app, save, kind, activity }: { app: App; save: Save; kind: keyof typeof KIND; activity: Activity | null }) {
@@ -168,27 +194,29 @@ function Service({ app, save, kind, activity }: { app: App; save: Save; kind: ke
   if (!app[kind]) {
     return (
       <Card className="empty">
-        <h2>{k.label} is off for {app.name}</h2>
+        <span className="icon-tile"><Icon name={k.icon} size={26} /></span>
+        <h2>{k.label} is off</h2>
         <p className="muted">{k.text}</p>
-        <div className="row"><button className="btn btn-primary" onClick={() => run({ [kind]: true }, `${k.label} on`)}>Turn on {k.label}</button>
-          <Link className="btn btn-secondary" to={k.doc}>Read the docs</Link></div>
-        {error && <p className="error" role="alert">{error}</p>}
+        <div className="row"><button className="btn btn-primary" onClick={() => run({ [kind]: true }, `${k.label} on`)}><Icon name="check" />Turn on {k.label}</button>
+          <Link className="btn btn-secondary" to={k.doc}><Icon name="docs" />Docs</Link></div>
+        <Err error={error} />
       </Card>
     );
   }
 
+  const sent = (ok: boolean) => (ok ? <Chip tone="ok" icon="check">Sent</Chip> : <Chip tone="err" icon="alert">Refused, not counted</Chip>);
   let meter: ReactNode, table: ReactNode;
   if (kind === "sms") {
-    meter = <Meter label="SMS sent today" value={u?.sms_today ?? 0} max={limits.sms_daily} />;
-    table = <Log empty="No SMS sent yet." head={["When", "To", "Result"]}
-      rows={(activity?.sms ?? []).map((s) => [when(s.at), <span className="mono">{s.to}</span>, s.ok ? <Chip tone="ok">Sent</Chip> : <Chip tone="err">Refused, not counted</Chip>])} />;
+    meter = <Stat icon="sms" label="Sent today" value={u?.sms_today ?? 0} of={limits.sms_daily}><Bar value={u?.sms_today ?? 0} max={limits.sms_daily} /></Stat>;
+    table = <Log icon="inbox" empty="No SMS yet." head={["When", "To", "Result"]}
+      rows={(activity?.sms ?? []).map((s) => [when(s.at), <span className="mono">{s.to}</span>, sent(s.ok)])} />;
   } else if (kind === "email") {
-    meter = <Meter label="Email recipients today" value={u?.emails_today ?? 0} max={limits.email_daily} />;
-    table = <Log empty="No email sent yet." head={["When", "Recipients", "Result"]}
-      rows={(activity?.emails ?? []).map((m) => [when(m.at), String(m.recipients), m.ok ? <Chip tone="ok">Sent</Chip> : <Chip tone="err">Refused, not counted</Chip>])} />;
+    meter = <Stat icon="email" label="Recipients today" value={u?.emails_today ?? 0} of={limits.email_daily}><Bar value={u?.emails_today ?? 0} max={limits.email_daily} /></Stat>;
+    table = <Log icon="inbox" empty="No email yet." head={["When", "Recipients", "Result"]}
+      rows={(activity?.emails ?? []).map((m) => [when(m.at), String(m.recipients), sent(m.ok)])} />;
   } else {
-    meter = <Meter label="Storage used" value={u?.storage_bytes ?? 0} max={limits.storage_bytes} fmt={bytes} />;
-    table = <Log empty="No files yet. Upload from your backend with PUT /api/apps/<id>/files/<name>." head={["Name", "Size", "Type", "Uploaded"]}
+    meter = <Stat icon="storage" label="Stored" value={bytes(u?.storage_bytes ?? 0)} of={bytes(limits.storage_bytes)}><Bar value={u?.storage_bytes ?? 0} max={limits.storage_bytes} /></Stat>;
+    table = <Log icon="file" empty="No files yet. Upload from your backend." head={["Name", "Size", "Type", "Uploaded"]}
       rows={(activity?.files ?? []).map((f) => [<span className="mono">{f.name}</span>, bytes(f.size), f.content_type, when(f.created_at)])} />;
   }
 
@@ -197,11 +225,16 @@ function Service({ app, save, kind, activity }: { app: App; save: Save; kind: ke
       {!services[kind] && <Banner tone="warn" title={`${k.label} isn't set up on the gateway yet`}>Calls answer 503 until it is.</Banner>}
       <div className="split">
         {meter}
-        <Card className="stack">
-          <div className="kv"><span><strong>{k.label}</strong> is on</span><Toggle label={k.label} checked onChange={() => run({ [kind]: false }, `${k.label} off`)} /></div>
-          <p className="muted small">{k.text} {kind === "storage" ? `Files can be up to ${bytes(limits.file_bytes)} each.` : "Limits reset at midnight UTC. Refused sends don't count."}</p>
-          <Link to={k.doc}>How to call it</Link>
-          {error && <p className="error" role="alert">{error}</p>}
+        <Card className="icon-list">
+          <div className="icon-row">
+            <span className="icon-tile"><Icon name={k.icon} /></span>
+            <span className="row-text"><strong>{k.label} is on</strong><small>{kind === "storage" ? `${bytes(limits.file_bytes)} a file` : "Resets at midnight UTC"}</small></span>
+            <Toggle label={k.label} checked onChange={() => run({ [kind]: false }, `${k.label} off`)} />
+          </div>
+          <Link to={k.doc} className="icon-row">
+            <span className="icon-tile"><Icon name="docs" /></span><span className="row-text">How to call it</span><Icon name="next" />
+          </Link>
+          <Err error={error} />
         </Card>
       </div>
       {table}
@@ -209,18 +242,8 @@ function Service({ app, save, kind, activity }: { app: App; save: Save; kind: ke
   );
 }
 
-function Meter({ label, value, max, fmt = String }: { label: string; value: number; max: number; fmt?: (n: number) => string }) {
-  return (
-    <Card className="stat">
-      <span className="stat-label">{label}</span>
-      <span className="stat-value">{fmt(value)}<small> / {fmt(max)}</small></span>
-      <Bar value={value} max={max} tone="accent" />
-    </Card>
-  );
-}
-
-function Log({ head, rows, empty }: { head: string[]; rows: ReactNode[][]; empty: string }) {
-  if (!rows.length) return <Card><p className="muted">{empty}</p></Card>;
+function Log({ head, rows, empty, icon }: { head: string[]; rows: ReactNode[][]; empty: string; icon: IconName }) {
+  if (!rows.length) return <Card className="row muted"><Icon name={icon} size={20} />{empty}</Card>;
   return (
     <div className="table-wrap">
       <table className="table">

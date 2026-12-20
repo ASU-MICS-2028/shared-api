@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { post } from "../api";
 import { useInfo } from "../info";
-import { Banner, Field, Mark } from "../ui";
+import { Banner, Field, Icon, Mark } from "../ui";
 import { PublicPage } from "./Public";
 
 export default function SignIn() {
@@ -45,31 +45,31 @@ export default function SignIn() {
             <form onSubmit={askForCode} className="stack">
               <div>
                 <h1>Sign in to the toolkit</h1>
-                <p className="sub">Everyone on the class list has access.</p>
+                <p className="sub">Anyone on the class list can sign in.</p>
               </div>
               {!services.sign_in && <Banner tone="warn" title="Sign-in isn't set up on the gateway yet" />}
               <Field label="Class email">
                 <input type="email" required maxLength={254} autoComplete="email" autoFocus
                   value={email} onChange={(e) => setEmail(e.target.value)} />
               </Field>
-              <button className="btn btn-primary btn-lg" disabled={busy}>Send me a code</button>
-              {error && <p className="error" role="alert">{error}</p>}
-              <p className="muted small">We email a 6-digit code that works for 10 minutes. Check your spam folder too.</p>
+              <button className="btn btn-primary btn-lg" disabled={busy}><Icon name="email" />{busy ? "Sending…" : "Email me a code"}</button>
+              {error && <p className="error" role="alert"><Icon name="alert" />{error}</p>}
+              <p className="muted small note"><Icon name="clock" />The code works for 10 minutes.</p>
             </form>
           ) : (
             <form onSubmit={verify} className="stack">
               <div>
                 <h1>Check your email</h1>
-                <p className="sub">If <strong>{email}</strong> is on the class list, a 6-digit code is on its way.</p>
+                <p className="sub">If <strong>{email}</strong> is on the class list, a code is on its way. Check spam too.</p>
               </div>
               <Field label="Code">
                 <input className="code-input mono" required inputMode="numeric" autoComplete="one-time-code" maxLength={10} autoFocus
                   value={code} onChange={(e) => setCode(e.target.value)} />
               </Field>
-              <button className="btn btn-primary btn-lg" disabled={busy}>Verify and continue</button>
-              {error && <p className="error" role="alert">{error}</p>}
+              <button className="btn btn-primary btn-lg" disabled={busy}><Icon name="key" />{busy ? "Checking…" : "Sign in"}</button>
+              {error && <p className="error" role="alert"><Icon name="alert" />{error}</p>}
               <button type="button" className="link" onClick={() => { setStep("email"); setError(""); }}>
-                Use a different email, or ask for another code
+                <Icon name="back" />Different email, or a new code
               </button>
             </form>
           )}

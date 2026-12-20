@@ -1,14 +1,16 @@
 import type { ReactNode } from "react";
 import { Link, NavLink } from "react-router-dom";
-import { Mark } from "../ui";
+import { Icon, Mark } from "../ui";
+
+const repo = "https://github.com/ASU-MICS-2028/shared-api";
 
 export function PublicHeader() {
   return (
     <header className="pub-header">
       <Link to="/" className="brand"><Mark /> shared toolkit</Link>
       <nav aria-label="Site">
-        <NavLink to="/docs">Docs</NavLink>
-        <a href="https://github.com/ASU-MICS-2028/shared-api">GitHub</a>
+        <NavLink to="/docs" className="nav-link"><Icon name="docs" />Docs</NavLink>
+        <a href={repo} className="nav-link"><Icon name="source" />Source</a>
         <Link to="/sign-in" className="btn btn-primary">Sign in</Link>
       </nav>
     </header>
@@ -18,10 +20,10 @@ export function PublicHeader() {
 export function PublicFooter() {
   return (
     <footer className="pub-footer">
-      <span>shared toolkit · asumics.online</span>
+      <span>Run by the ASU-MICS-2028 class at asumics.online</span>
       <nav aria-label="Footer">
-        <a href="https://github.com/ASU-MICS-2028/shared-api">Source</a>
-        <a href="https://github.com/ASU-MICS-2028/shared-api/issues">Report a problem</a>
+        <a href={repo} className="nav-link"><Icon name="source" />Source</a>
+        <a href={`${repo}/issues`} className="nav-link"><Icon name="alert" />Report a problem</a>
       </nav>
     </footer>
   );

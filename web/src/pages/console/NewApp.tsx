@@ -2,17 +2,17 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { agentPrompt, bytes, post, type App, type Format } from "../../api";
 import { useInfo } from "../../info";
-import { Banner, Card, CopyButton, Field, Icon, PageHead, Toggle } from "../../ui";
+import { Banner, Card, CopyButton, Field, Icon, PageHead, type IconName } from "../../ui";
 import { useConsole } from "./Layout";
 
-const STEPS = ["Name", "Features", "USSD", "Done"];
+const STEPS: [string, IconName][] = [["Name", "file"], ["Services", "apps"], ["USSD", "ussd"], ["Keys", "key"]];
 
 function Steps({ at }: { at: number }) {
   return (
     <ol className="wizard-steps" aria-label="Steps">
-      {STEPS.map((s, i) => (
+      {STEPS.map(([s, icon], i) => (
         <li key={s} className={i < at ? "done" : i === at ? "now" : ""} aria-current={i === at ? "step" : undefined}>
-          <span className="step-dot">{i < at ? <Icon name="check" size={12} /> : i + 1}</span>{s}
+          <span className="step-dot">{i < at ? <Icon name="check" size={14} /> : <Icon name={icon} size={15} />}</span>{s}
         </li>
       ))}
     </ol>
@@ -38,14 +38,13 @@ export default function NewApp() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [made, setMade] = useState<App | null>(null);
+  const crumb = <><Link to="/console/apps">Apps</Link><Icon name="next" size={12} />New</>;
 
   if (me.apps.length >= me.max_apps && !made) {
     return (
       <>
-        <PageHead title="New app" crumb={<Link to="/console/apps">Apps</Link>} />
-        <Banner tone="warn" title={`You have ${me.max_apps} of ${me.max_apps} apps`}>
-          Each person can have {me.max_apps}. Change one you already have instead.
-        </Banner>
+        <PageHead title="New app" crumb={crumb} />
+        <Banner tone="warn" title={`You have ${me.max_apps} of ${me.max_apps} apps`}>Change one you already have instead.</Banner>
       </>
     );
   }
@@ -65,76 +64,84 @@ export default function NewApp() {
     setBusy(false);
   };
 
-  const services: [keyof typeof on, string, string][] = [
-    ["sms", "SMS", `Ghana numbers, ${limits.sms_daily} a day`],
-    ["storage", "File storage", `${bytes(limits.storage_bytes)}, ${bytes(limits.file_bytes)} per file`],
-    ["email", "Email", `From @asumics.online, ${limits.email_daily} recipients a day`],
+  const services: [keyof typeof on, string, string, IconName][] = [
+    ["sms", "SMS", `${limits.sms_daily} a day, Ghana numbers`, "sms"],
+    ["storage", "Storage", `${bytes(limits.storage_bytes)}, ${bytes(limits.file_bytes)} a file`, "storage"],
+    ["email", "Email", `${limits.email_daily} recipients a day`, "email"],
   ];
 
   return (
     <>
-      <PageHead title="New app" crumb={<Link to="/console/apps">Apps</Link>} />
+      <PageHead title="New app" crumb={crumb} />
       <Steps at={step} />
 
       {step === 0 && (
         <form className="card wizard" onSubmit={(e) => { e.preventDefault(); setStep(1); }}>
-          <Field label="App name" hint="This is what people see on the USSD menu, so keep it short.">
+          <Field label="App name" hint="Shown on the USSD menu.">
             <input required minLength={2} maxLength={24} autoFocus placeholder="Air Quality Watch" value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
-          <div className="wizard-nav"><Link to="/console/apps" className="btn btn-secondary">Cancel</Link><button className="btn btn-primary">Continue</button></div>
+          <div className="wizard-nav">
+            <Link to="/console/apps" className="btn btn-secondary">Cancel</Link>
+            <button className="btn btn-primary">Next<Icon name="next" /></button>
+          </div>
         </form>
       )}
 
       {step === 1 && (
         <div className="card wizard">
           <h2>What does {name} use?</h2>
-          <p className="muted">You can change these any time.</p>
-          {services.map(([k, label, hint]) => (
-            <div className="kv" key={k}>
-              <div><strong>{label}</strong><p className="muted small">{hint}</p></div>
-              <Toggle label={label} checked={on[k]} onChange={(v) => setOn({ ...on, [k]: v })} />
-            </div>
-          ))}
-          <div className="wizard-nav"><button className="btn btn-secondary" onClick={() => setStep(0)}>Back</button><button className="btn btn-primary" onClick={() => setStep(2)}>Continue</button></div>
+          <div className="pick-grid">
+            {services.map(([k, label, hint, icon]) => (
+              <button key={k} type="button" className="pick" aria-pressed={on[k]} onClick={() => setOn({ ...on, [k]: !on[k] })}>
+                <span className="pick-top"><span className="icon-tile"><Icon name={icon} size={20} /></span><span className="tick">{on[k] && <Icon name="check" size={13} />}</span></span>
+                <strong>{label}</strong>
+                <small>{hint}</small>
+              </button>
+            ))}
+          </div>
+          <p className="muted small">Change these any time.</p>
+          <div className="wizard-nav">
+            <button className="btn btn-secondary" onClick={() => setStep(0)}><Icon name="back" />Back</button>
+            <button className="btn btn-primary" onClick={() => setStep(2)}>Next<Icon name="next" /></button>
+          </div>
         </div>
       )}
 
       {step === 2 && (
         <form className="card wizard" onSubmit={create}>
-          <h2>USSD</h2>
-          <p className="muted">Leave this empty if {name} doesn't need a USSD menu.</p>
-          <Field label="Endpoint URL" hint="A public https address on your backend. We POST each screen to it.">
-            <input type="url" maxLength={300} placeholder="https://your-backend.com/ussd" value={url} onChange={(e) => setUrl(e.target.value)} />
+          <h2>USSD <span className="muted small">optional</span></h2>
+          <Field label="Endpoint URL" hint="Public https. We POST each screen to it.">
+            <input type="url" className="mono" maxLength={300} placeholder="https://your-backend.com/ussd" value={url} onChange={(e) => setUrl(e.target.value)} />
           </Field>
           <Field label="Format">
             <select value={format} onChange={(e) => setFormat(e.target.value as Format)}>
               {formats.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
             </select>
           </Field>
-          <Field label="Menu number" hint={<>Empty means simulator only. Test there first. {me.taken.length > 0 && `Taken: ${me.taken.join(", ")}.`}</>}>
-            <input type="number" min={0} max={99} step={1} placeholder="Empty = simulator only" value={option} disabled={!url} onChange={(e) => setOption(e.target.value)} />
+          <Field label="Menu number" hint={<>Empty means simulator only. {me.taken.length > 0 && `Taken: ${me.taken.join(", ")}.`}</>}>
+            <input type="number" min={0} max={99} step={1} inputMode="numeric" value={option} disabled={!url} onChange={(e) => setOption(e.target.value)} />
           </Field>
-          {option && <p className="muted small">People will be able to dial it directly on <span className="mono">{service_code.replace("#", `*${option}#`)}</span>.</p>}
-          {error && <p className="error" role="alert">{error}</p>}
-          <div className="wizard-nav"><button type="button" className="btn btn-secondary" onClick={() => setStep(1)}>Back</button><button className="btn btn-primary" disabled={busy}>Create app</button></div>
+          {option && <p className="muted small note"><Icon name="dial" />Direct dial: <span className="mono">{service_code.replace("#", `*${option}#`)}</span></p>}
+          {error && <p className="error" role="alert"><Icon name="alert" />{error}</p>}
+          <div className="wizard-nav">
+            <button type="button" className="btn btn-secondary" onClick={() => setStep(1)}><Icon name="back" />Back</button>
+            <button className="btn btn-primary" disabled={busy}><Icon name="check" />{busy ? "Creating…" : "Create app"}</button>
+          </div>
         </form>
       )}
 
       {step === 3 && made && (
         <div className="stack wizard">
           <Card className="stack">
-            <div className="row"><span className="ok-dot"><Icon name="check" size={16} /></span><div><h2>{made.name} is ready</h2><p className="muted small">Put the ID and secret in your backend's settings.</p></div></div>
-            <Field label="App ID"><div className="copy-field"><code>{made.id}</code><CopyButton text={made.id} label="App ID" /></div></Field>
-            <Field label="Secret"><div className="copy-field"><code>{made.secret}</code><CopyButton text={made.secret} label="Secret" /></div></Field>
-            <Banner tone="warn" title="Keep the secret on your server">
-              Send it in the X-App-Secret header from your backend, never from a browser or mobile app. You can see it again on the app's page.
-            </Banner>
+            <div className="row"><span className="ok-dot"><Icon name="check" size={20} /></span><h2>{made.name} is ready</h2></div>
+            <Field label="App ID"><div className="copy-field"><code>{made.id}</code><CopyButton text={made.id} label="App ID" iconOnly /></div></Field>
+            <Field label="Secret"><div className="copy-field"><code>{made.secret}</code><CopyButton text={made.secret} label="Secret" iconOnly /></div></Field>
+            <Banner tone="warn" title="Keep the secret on your server">Send it as X-App-Secret from your backend only.</Banner>
           </Card>
-          <Card className="row-between">
-            <div><h3>Next: hand it to your AI tool</h3><p className="muted small">The agent prompt has the whole API.</p></div>
-            <CopyButton text={agentPrompt} label="Agent prompt">Copy agent prompt</CopyButton>
-          </Card>
-          <div className="wizard-nav"><button className="btn btn-primary" onClick={() => navigate(`/console/apps/${made.id}`)}>Go to app</button></div>
+          <div className="wizard-nav">
+            <CopyButton text={agentPrompt} label="Agent prompt">Agent prompt</CopyButton>
+            <button className="btn btn-primary" onClick={() => navigate(`/console/apps/${made.id}`)}>Open {made.name}<Icon name="next" /></button>
+          </div>
         </div>
       )}
     </>

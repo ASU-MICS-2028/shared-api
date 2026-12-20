@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { api, type Info } from "./api";
 import { ToastProvider } from "./ui";
 import { fallbackInfo as fallback, InfoContext } from "./info";
@@ -13,7 +13,14 @@ import Apps from "./pages/console/Apps";
 import NewApp from "./pages/console/NewApp";
 import AppDetail from "./pages/console/AppDetail";
 import UsagePage from "./pages/console/Usage";
+import "@fontsource/radio-canada-big/400.css";
+import "@fontsource/radio-canada-big/500.css";
+import "@fontsource/radio-canada-big/600.css";
+import "@fontsource/radio-canada-big/700.css";
+import "@fontsource/jetbrains-mono/400.css";
+import "@fontsource/jetbrains-mono/500.css";
 import "./styles.css";
+import NotFound from "./pages/NotFound";
 
 function App() {
   const [info, setInfo] = useState<Info>(fallback);
@@ -36,7 +43,7 @@ function App() {
               <Route path="apps/:id/:tab" element={<AppDetail />} />
               <Route path="usage" element={<UsagePage />} />
             </Route>
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route path="*" element={<NotFound />} />
           </Routes>
         </BrowserRouter>
       </ToastProvider>

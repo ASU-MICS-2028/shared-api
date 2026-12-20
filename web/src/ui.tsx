@@ -1,35 +1,30 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
+import {
+  ArrowLeft, ArrowRight, BookOpen, ChartLine, Check, CircleAlert, CircleCheck, Clock, Code, Compass, Copy, Download,
+  ExternalLink, Eye, EyeOff, FileText, Gauge, Globe, HardDrive, Hash, Inbox, KeyRound, Layers, LayoutGrid, Link2, LogOut,
+  Mail, MessageSquare, Phone, PhoneOff, Plus, RotateCw, Save, Search, Send, ShieldCheck, Smartphone, Zap,
+  type LucideIcon,
+} from "lucide-react";
 import { post } from "./api";
 
-// ---------- icons (stroke icons, 24px grid) ----------
-const paths = {
-  home: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
-  apps: "M12 2 2 7l10 5 10-5-10-5ZM2 17l10 5 10-5M2 12l10 5 10-5",
-  usage: "M3 3v18h18M7 15l4-4 3 3 5-6",
-  docs: "M4 4h12l4 4v12H4zM8 12h8M8 16h6",
-  phone: "M8 2h8a2 2 0 0 1 2 2v16a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2ZM11 18h2",
-  sms: "M4 5h16v11H9l-5 4z",
-  box: "M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10",
-  mail: "M3 5h18v14H3zM3 7l9 6 9-6",
-  plus: "M12 5v14M5 12h14",
-  copy: "M8 8h12v12H8zM4 16V4h12",
-  check: "m5 12 5 5 9-10",
-  alert: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18ZM12 8v5M12 16h.01",
-  out: "M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10",
-  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM20 20l-3.5-3.5",
-};
-export type IconName = keyof typeof paths;
+// One icon family (Lucide), stroke matched to the text beside it.
+const icons = {
+  home: LayoutGrid, apps: Layers, usage: ChartLine, docs: BookOpen, ussd: Smartphone, sms: MessageSquare,
+  storage: HardDrive, email: Mail, plus: Plus, copy: Copy, check: Check, alert: CircleAlert, ok: CircleCheck,
+  out: LogOut, search: Search, show: Eye, hide: EyeOff, rotate: RotateCw, save: Save, key: KeyRound, hash: Hash,
+  next: ArrowRight, back: ArrowLeft, shield: ShieldCheck, clock: Clock, file: FileText, link: ExternalLink, source: Code,
+  dial: Phone, hang: PhoneOff, send: Send, gauge: Gauge, quick: Zap, inbox: Inbox, globe: Globe, chain: Link2,
+  download: Download, lost: Compass,
+} satisfies Record<string, LucideIcon>;
+export type IconName = keyof typeof icons;
 
-export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
-      strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d={paths[name]} />
-    </svg>
-  );
+export function Icon({ name, size = 16, label }: { name: IconName; size?: number; label?: string }) {
+  const I = icons[name];
+  return <I size={size} strokeWidth={1.9} aria-hidden={label ? undefined : true} aria-label={label} role={label ? "img" : undefined} />;
 }
 
+// The toolkit's mark: the six-armed asterisk from the original site, drawn so it renders the same everywhere.
 export function Mark({ size = 20 }: { size?: number }) {
   return (
     <svg className="mark-icon" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
@@ -38,11 +33,16 @@ export function Mark({ size = 20 }: { size?: number }) {
   );
 }
 
+// The one highlight idea: a phrase set like text on a phone's USSD screen.
+export function Screen({ children }: { children: ReactNode }) {
+  return <span className="screen-mark">{children}</span>;
+}
+
 // ---------- basics ----------
 type Tone = "ok" | "warn" | "err" | "neutral" | "info";
 
-export function Chip({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
-  return <span className={`chip chip-${tone}`}>{children}</span>;
+export function Chip({ tone = "neutral", icon, children }: { tone?: Tone; icon?: IconName; children: ReactNode }) {
+  return <span className={`chip chip-${tone}`}>{icon && <Icon name={icon} size={13} />}{children}</span>;
 }
 
 export function Card({ children, className = "", ...rest }: { children: ReactNode; className?: string } & React.HTMLAttributes<HTMLDivElement>) {
@@ -52,7 +52,7 @@ export function Card({ children, className = "", ...rest }: { children: ReactNod
 export function Banner({ tone = "warn", title, children, action }: { tone?: Tone; title: string; children?: ReactNode; action?: ReactNode }) {
   return (
     <div className={`banner banner-${tone}`} role={tone === "err" ? "alert" : "status"}>
-      <Icon name="alert" size={18} />
+      <Icon name={tone === "ok" ? "ok" : "alert"} size={18} />
       <div className="banner-text"><strong>{title}</strong>{children && <p>{children}</p>}</div>
       {action}
     </div>
@@ -73,7 +73,7 @@ export function Toggle({ checked, onChange, label, disabled }: { checked: boolea
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} disabled={disabled}
       className={`toggle ${checked ? "on" : ""}`} onClick={() => onChange(!checked)}>
-      <span />
+      <span className="toggle-track"><span /></span>
     </button>
   );
 }
@@ -88,8 +88,19 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   );
 }
 
-export function ButtonLink({ to, children, kind = "secondary" }: { to: string; children: ReactNode; kind?: "primary" | "secondary" | "dark" }) {
-  return <Link to={to} className={`btn btn-${kind}`}>{children}</Link>;
+export function ButtonLink({ to, children, kind = "secondary", icon }: { to: string; children: ReactNode; kind?: "primary" | "secondary" | "dark"; icon?: IconName }) {
+  return <Link to={to} className={`btn btn-${kind}`}>{icon && <Icon name={icon} />}{children}</Link>;
+}
+
+// A stat with an icon: the number is the anchor, the label is short.
+export function Stat({ icon, label, value, of, children }: { icon: IconName; label: string; value: ReactNode; of?: ReactNode; children?: ReactNode }) {
+  return (
+    <Card className="stat">
+      <span className="stat-label"><span className="stat-icon"><Icon name={icon} /></span>{label}</span>
+      <span className="stat-value">{value}{of !== undefined && <small> / {of}</small>}</span>
+      {children}
+    </Card>
+  );
 }
 
 export function PageHead({ title, sub, crumb, actions }: { title: ReactNode; sub?: ReactNode; crumb?: ReactNode; actions?: ReactNode }) {
@@ -122,12 +133,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={show}>
       {children}
-      <div className={`toast ${text ? "show" : ""}`} role="status" aria-live="polite">{text}</div>
+      <div className={`toast ${text ? "show" : ""}`} role="status" aria-live="polite"><Icon name="check" />{text}</div>
     </ToastContext.Provider>
   );
 }
 
-export function CopyButton({ text, label, children }: { text: string | (() => Promise<string>); label: string; children?: ReactNode }) {
+export function CopyButton({ text, label, children, iconOnly }: { text: string | (() => Promise<string>); label: string; children?: ReactNode; iconOnly?: boolean }) {
   const toast = useToast();
   const copy = async () => {
     try {
@@ -137,16 +148,15 @@ export function CopyButton({ text, label, children }: { text: string | (() => Pr
       toast("Couldn't copy. Select the text and copy it instead");
     }
   };
-  return (
-    <button type="button" className="btn btn-secondary" onClick={copy}>
-      <Icon name="copy" size={14} />{children ?? "Copy"}
-    </button>
-  );
+  if (iconOnly) {
+    return <button type="button" className="btn btn-secondary btn-icon" onClick={copy} aria-label={`Copy ${label.toLowerCase()}`} title={`Copy ${label.toLowerCase()}`}><Icon name="copy" /></button>;
+  }
+  return <button type="button" className="btn btn-secondary" onClick={copy}><Icon name="copy" />{children ?? "Copy"}</button>;
 }
 
 // ---------- USSD simulator ----------
 export function Simulator({ appId, caption, serviceCode }: { appId?: string; caption?: string; serviceCode?: string }) {
-  const [screen, setScreen] = useState("Press Dial to try it.");
+  const [screen, setScreen] = useState("Press Dial to start.");
   const [ended, setEnded] = useState(true);
   const [reply, setReply] = useState("");
   const [phone, setPhone] = useState("233200000000");
@@ -175,17 +185,17 @@ export function Simulator({ appId, caption, serviceCode }: { appId?: string; cap
         <span className="phone-text">{screen}</span>
       </div>
       <label className="sr" htmlFor="sim-reply">Reply</label>
-      <input id="sim-reply" ref={input} className="phone-reply" inputMode="numeric" autoComplete="off" placeholder="Reply…"
+      <input id="sim-reply" ref={input} className="phone-reply" inputMode="numeric" autoComplete="off" placeholder="1"
         value={reply} disabled={ended} onChange={(e) => setReply(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && !ended) send(reply, false); }} />
       <div className="phone-keys">
-        <button type="button" className="key key-go" onClick={() => { session.current = crypto.randomUUID(); send("", true); }}>Dial</button>
-        <button type="button" className="key" disabled={ended} onClick={() => send(reply, false)}>Send</button>
-        <button type="button" className="key key-end" onClick={() => { session.current = null; setScreen("Session ended."); setEnded(true); }}>End</button>
+        <button type="button" className="key key-go" onClick={() => { session.current = crypto.randomUUID(); send("", true); }}><Icon name="dial" />Dial</button>
+        <button type="button" className="key" disabled={ended} onClick={() => send(reply, false)}><Icon name="send" />Send</button>
+        <button type="button" className="key key-end" onClick={() => { session.current = null; setScreen("Session ended."); setEnded(true); }}><Icon name="hang" />End</button>
       </div>
       {appId !== undefined && (
-        <label className="phone-number">Phone number
-          <input value={phone} inputMode="tel" onChange={(e) => setPhone(e.target.value)} />
+        <label className="phone-number">Calling from
+          <input value={phone} inputMode="tel" autoComplete="off" onChange={(e) => setPhone(e.target.value)} />
         </label>
       )}
     </div>

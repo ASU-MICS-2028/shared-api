@@ -307,8 +307,13 @@ def test_pages_and_agent_prompt(monkeypatch, tmp_path):
     for path in ("/", "/sign-in", "/docs", "/console", "/console/apps/abc123/ussd"):
         r = c.get(path)
         assert r.status_code == 200 and "root" in r.text, path
-    for path in ("/nope", "/api/nope", "/console/../etc/passwd", "/.env"):
-        assert c.get(path).status_code == 404, path
+    for path in ("/nope", "/.env", "/console/../etc/passwd"):  # the portal's own 404 page, with a 404 status
+        r = c.get(path)
+        assert r.status_code == 404 and "root" in r.text, path
+    for path in ("/api/nope", "/static/nope"):
+        r = c.get(path)
+        assert r.status_code == 404 and "root" not in r.text, path
+    assert c.post("/nope").status_code == 404
     r = c.get("/agent.md")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
     assert "X-USSD-Signature" in r.text

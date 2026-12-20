@@ -44,9 +44,9 @@ export default function ConsoleLayout() {
     <div className="console">
       <aside className="side">
         <Link to="/console" className="brand"><Mark /> shared toolkit</Link>
-        <div className="who">
-          <span className="who-label">Signed in as</span>
-          <span className="who-email" title={me?.email}>{me?.email ?? "…"}</span>
+        <div className="who" title={me ? `Signed in as ${me.email}` : undefined}>
+          <span className="avatar" aria-hidden="true">{me?.email.charAt(0) ?? ""}</span>
+          <span className="who-email"><span className="sr">Signed in as </span>{me?.email ?? "…"}</span>
         </div>
         <nav aria-label="Console">
           {nav.map(([to, label, icon]) => (
