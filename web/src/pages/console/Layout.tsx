@@ -1,0 +1,67 @@
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { api, ApiError, post, type App, type Me } from "../../api";
+import { Icon, Mark, type IconName } from "../../ui";
+
+interface Console {
+  me: Me;
+  reload: () => Promise<void>;
+  replaceApp: (a: App) => void;
+}
+const ConsoleContext = createContext<Console | null>(null);
+export const useConsole = () => useContext(ConsoleContext)!;
+
+const nav: [string, string, IconName][] = [
+  ["/console", "Home", "home"],
+  ["/console/apps", "Apps", "apps"],
+  ["/console/usage", "Usage", "usage"],
+];
+
+export default function ConsoleLayout() {
+  const navigate = useNavigate();
+  const [me, setMe] = useState<Me | null>(null);
+  const [error, setError] = useState("");
+
+  const reload = useCallback(async () => {
+    try {
+      setMe(await api<Me>("/api/me"));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) navigate("/sign-in", { replace: true });
+      else setError((e as Error).message);
+    }
+  }, [navigate]);
+  useEffect(() => { reload(); }, [reload]);
+
+  const replaceApp = (a: App) =>
+    setMe((m) => m && { ...m, apps: m.apps.some((x) => x.id === a.id) ? m.apps.map((x) => (x.id === a.id ? a : x)) : [...m.apps, a] });
+
+  const signOut = async () => {
+    await post("/api/logout").catch(() => {});
+    navigate("/sign-in");
+  };
+
+  return (
+    <div className="console">
+      <aside className="side">
+        <Link to="/console" className="brand"><Mark /> shared toolkit</Link>
+        <div className="who" title={me ? `Signed in as ${me.email}` : undefined}>
+          <span className="avatar" aria-hidden="true">{me?.email.charAt(0) ?? ""}</span>
+          <span className="who-email"><span className="sr">Signed in as </span>{me?.email ?? "…"}</span>
+        </div>
+        <nav aria-label="Console">
+          {nav.map(([to, label, icon]) => (
+            <NavLink key={to} to={to} end={to === "/console"} className="side-link"><Icon name={icon} />{label}</NavLink>
+          ))}
+          <Link to="/docs" className="side-link"><Icon name="docs" />Docs</Link>
+        </nav>
+        <button type="button" className="side-link side-out" onClick={signOut}><Icon name="out" />Sign out</button>
+      </aside>
+      <main className="main">
+        {error && <p className="error" role="alert">{error}</p>}
+        {me ? (
+          <ConsoleContext.Provider value={{ me, reload, replaceApp }}><Outlet /></ConsoleContext.Provider>
+        ) : !error && <p className="muted">Loading…</p>}
+      </main>
+    </div>
+  );
+}

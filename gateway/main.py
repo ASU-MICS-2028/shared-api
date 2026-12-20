@@ -15,7 +15,7 @@ import re
 import secrets
 import sqlite3
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
@@ -461,6 +461,63 @@ async def new_secret(app_id: str, mine: sqlite3.Row = Depends(my_app)):
     return public(get_app(app_id))
 
 
+# ---------- usage, for the portal ----------
+# Read-only views of what the gateway already records. Phone numbers are shortened so the
+# portal never shows a full number to everyone in a group.
+
+def short_number(msisdn: str) -> str:
+    return f"+{msisdn[:3]} {msisdn[3:5]} ••• {msisdn[-3:]}" if len(msisdn) >= 8 else "•••"
+
+
+def usage_of(app_id: str, day: str) -> dict:
+    sms_n = db.execute("select count(*) from sms where app_id = ? and ok = 1 and created_at >= ?",
+                       (app_id, day)).fetchone()[0]
+    mail_n = db.execute("select coalesce(sum(recipients), 0) from emails where app_id = ? and ok = 1"
+                        " and created_at >= ?", (app_id, day)).fetchone()[0]
+    files = db.execute("select count(*), coalesce(sum(size), 0) from files where app_id = ?", (app_id,)).fetchone()
+    return {"sms_today": sms_n, "emails_today": mail_n, "files": files[0], "storage_bytes": files[1]}
+
+
+def limits() -> dict:
+    return {"sms_daily": SMS_DAILY_LIMIT, "email_daily": EMAIL_DAILY_LIMIT,
+            "storage_bytes": STORAGE_QUOTA_MB * 1_000_000, "file_bytes": MAX_FILE_MB * 1_000_000}
+
+
+@app.get("/api/usage")
+async def usage(email: str = Depends(member)):
+    """Today's use and the last 7 days of SMS and email, for each of the member's apps."""
+    now = datetime.now(UTC)
+    today = now.date().isoformat()
+    days = [(now - timedelta(days=n)).date().isoformat() for n in range(6, -1, -1)]
+
+    def per_day(table: str, amount: str, app_id: str) -> list[int]:
+        rows = db.execute(f"select substr(created_at, 1, 10) d, {amount} n from {table}"  # noqa: S608 fixed names
+                          " where app_id = ? and ok = 1 and created_at >= ? group by d", (app_id, days[0])).fetchall()
+        got = {r["d"]: r["n"] for r in rows}
+        return [got.get(d, 0) for d in days]
+
+    apps = apps_of(email)
+    return {"limits": limits(), "days": days,
+            "apps": [{"id": a["id"], "name": a["name"], **usage_of(a["id"], today),
+                      "sms_daily": per_day("sms", "count(*)", a["id"]),
+                      "email_daily": per_day("emails", "sum(recipients)", a["id"])} for a in apps]}
+
+
+@app.get("/api/apps/{app_id}/activity")
+async def activity(app_id: str, mine: sqlite3.Row = Depends(my_app)):
+    """What the app has sent and stored, newest first."""
+    today = datetime.now(UTC).date().isoformat()
+    sms_rows = db.execute("select msisdn, ok, created_at from sms where app_id = ? order by created_at desc, rowid desc limit 20",
+                          (app_id,)).fetchall()
+    mail_rows = db.execute("select recipients, ok, created_at from emails where app_id = ?"
+                           " order by created_at desc, rowid desc limit 20", (app_id,)).fetchall()
+    file_rows = db.execute("select * from files where app_id = ? order by created_at desc", (app_id,)).fetchall()
+    return {"usage": usage_of(app_id, today), "limits": limits(),
+            "sms": [{"to": short_number(r["msisdn"]), "ok": bool(r["ok"]), "at": r["created_at"]} for r in sms_rows],
+            "emails": [{"recipients": r["recipients"], "ok": bool(r["ok"]), "at": r["created_at"]} for r in mail_rows],
+            "files": [file_out(r) for r in file_rows]}
+
+
 def owned(app_id: str, secret: str) -> sqlite3.Row:
     """For calls from a team's backend, which carry the app's secret."""
     a = get_app(app_id)
@@ -665,15 +722,27 @@ async def delete_file(app_id: str, name: str, x_app_secret: str = Header()):
 
 
 # ---------- pages ----------
+# The portal is a React app built into static/app (see web/). Every page path returns its
+# index.html and the app picks the page; API and USSD paths are never caught here.
+
+PORTAL = HERE / "static" / "app" / "index.html"
+PAGE_PATHS = re.compile(r"(sign-in|docs|console)(/[\w/-]*)?")
+
+
+def portal_page() -> Response:
+    if not PORTAL.exists():  # the image always has it; a bare checkout needs `npm run build` in web/
+        return JSONResponse({"detail": "The portal isn't built. Run npm run build in web/"}, 503)
+    return FileResponse(PORTAL, headers={"Cache-Control": "no-cache"})
+
 
 @app.get("/")
 async def portal():
-    return FileResponse(HERE / "static" / "index.html")
+    return portal_page()
 
 
 @app.get("/simulator")
 async def simulator_redirect():
-    return RedirectResponse("/#top")
+    return RedirectResponse("/#simulator")
 
 
 @app.get("/agent.md")
@@ -683,9 +752,25 @@ async def agent_prompt():
 
 @app.get("/api/info")
 async def info():
-    return {"service_code": SERVICE_CODE, "menu": root_menu()}
+    return {"service_code": SERVICE_CODE, "menu": root_menu(), "limits": limits(),
+            "services": {"sms": bool(NALO_SMS_API_KEY and NALO_SMS_SENDER_ID),
+                         "storage": bool(R2_ENDPOINT and R2_BUCKET and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY),
+                         "email": bool(VMS_API_KEY and EMAIL_DOMAINS),
+                         "sign_in": bool(VMS_API_KEY and EMAIL_DOMAINS and MEMBERS)},
+            "max_apps": APPS_PER_MEMBER}
 
 
 @app.get("/health")
 async def health():
     return {"status": "ok", "apps": len(live_apps())}
+
+
+@app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"])
+async def portal_pages(path: str, request: Request):
+    """Unknown paths stay 404 for every method, so this catch-all never hides a mistyped API call."""
+    if request.method not in ("GET", "HEAD") or path.startswith(("api/", "static/", "ussd/", "simulator/")) or ".." in path:
+        raise HTTPException(404, "Not found")
+    page = portal_page()
+    if not PAGE_PATHS.fullmatch(path):
+        page.status_code = 404  # still the portal, so people see its own "nothing here" page
+    return page

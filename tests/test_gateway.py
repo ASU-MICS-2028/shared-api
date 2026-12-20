@@ -300,12 +300,54 @@ def test_private_urls_refused(monkeypatch):
     assert r.status_code == 422
 
 
-def test_pages_and_agent_prompt():
-    for path in ("/", "/static/portal.js", "/static/style.css"):
-        assert c.get(path).status_code == 200, path
+def test_pages_and_agent_prompt(monkeypatch, tmp_path):
+    page = tmp_path / "index.html"
+    page.write_text("<div id=root></div>")
+    monkeypatch.setattr(main, "PORTAL", page)
+    for path in ("/", "/sign-in", "/docs", "/console", "/console/apps/abc123/ussd"):
+        r = c.get(path)
+        assert r.status_code == 200 and "root" in r.text, path
+    for path in ("/nope", "/.env", "/console/../etc/passwd"):  # the portal's own 404 page, with a 404 status
+        r = c.get(path)
+        assert r.status_code == 404 and "root" in r.text, path
+    for path in ("/api/nope", "/static/nope"):
+        r = c.get(path)
+        assert r.status_code == 404 and "root" not in r.text, path
+    assert c.post("/nope").status_code == 404
     r = c.get("/agent.md")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
     assert "X-USSD-Signature" in r.text
+
+
+def test_portal_not_built_says_so(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "PORTAL", tmp_path / "missing.html")
+    assert c.get("/").status_code == 503
+
+
+def test_info_lists_limits_and_services():
+    info = c.get("/api/info").json()
+    assert info["limits"]["sms_daily"] == 2 and info["limits"]["storage_bytes"] == 1_000_000
+    assert info["services"] == {"sms": True, "storage": True, "email": True, "sign_in": True}
+    assert info["max_apps"] == main.APPS_PER_MEMBER
+
+
+def test_usage_and_activity_show_only_your_own_apps():
+    assert c.get("/api/usage").status_code == 401  # signed out
+    sms(AC)
+    sms(AC, message="fail")
+    switch(AC, storage=True, email=True)
+    files(AC, "put", "a.txt", content=b"hello", headers={"Content-Type": "text/plain"})
+    email(AC, to=["a@x.com", "b@x.com"])
+    u = me.get("/api/usage").json()
+    ac = next(a for a in u["apps"] if a["id"] == AC["id"])
+    assert (ac["sms_today"], ac["emails_today"], ac["files"], ac["storage_bytes"]) == (1, 2, 1, 5)
+    assert len(u["days"]) == 7 and ac["sms_daily"][-1] == 1 and ac["email_daily"][-1] == 2
+    a = me.get(f"/api/apps/{AC['id']}/activity").json()
+    assert [s["ok"] for s in a["sms"]] == [False, True] and a["sms"][0]["to"] == "+233 24 ••• 567"
+    assert a["emails"][0]["recipients"] == 2 and a["files"][0]["name"] == "a.txt"
+    kofi = sign_in(KOFI)
+    assert kofi.get(f"/api/apps/{AC['id']}/activity").status_code == 404
+    assert kofi.get("/api/usage").json()["apps"] == []
 
 
 def sms(app, to="024 123 4567", message="Your code is 1234", secret=None):

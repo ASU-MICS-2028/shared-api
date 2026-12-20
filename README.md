@@ -18,7 +18,8 @@ Phone ─▶ Nalo ─▶ POST /ussd/nalo/<token> ─▶ root menu (apps with a n
 ```
 
 - `gateway/main.py` holds everything: the Nalo adapter, the session router, the per-app formats (`gateway`, `africastalking`, `nalo`), sign-in, and the portal API.
-- `gateway/static/` holds the portal.
+- `web/` holds the portal, a React app (Vite, TypeScript). It builds into `gateway/static/app`, and the gateway returns its page for `/`, `/sign-in`, `/docs` and `/console/...`. The Dockerfile builds it, so the image always has it.
+- `gateway/static/agent.md` is the agent prompt, served at `/agent.md`.
 - Apps are stored in SQLite at `DB_PATH` on a volume. Sessions are kept in memory, so run one instance only.
 - There is no admin page. Members switch things on for their own apps, up to 5 apps each, and the daily limits below apply to each app. To shut someone out, take them off `CLASS_MEMBERS` and restart: their sign-in and all their apps stop working.
 - The portal only accepts public `https` URLs, so the gateway can't be pointed at internal addresses on the server.
@@ -49,7 +50,13 @@ Phone ─▶ Nalo ─▶ POST /ussd/nalo/<token> ─▶ root menu (apps with a n
 ## Development
 
 ```bash
+# the gateway, on port 8000
 DB_PATH=./dev.db ALLOW_PRIVATE_URLS=1 \
   uv run --python 3.12 --with-requirements requirements.txt uvicorn gateway.main:app --reload
 uv run --python 3.12 --with-requirements requirements.txt --with pytest pytest -q
+
+# the portal, on port 5173, passing API calls to the gateway
+cd web && npm ci && npm run dev
+# or build it once, and the gateway serves it on port 8000
+cd web && npm run build
 ```
