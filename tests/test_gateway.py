@@ -63,6 +63,10 @@ class FakeS3:
     def delete_object(self, Bucket, Key):
         self.objects.pop(Key, None)
 
+    def delete_objects(self, Bucket, Delete):
+        for o in Delete["Objects"]:
+            self.objects.pop(o["Key"], None)
+
     def generate_presigned_url(self, op, Params, ExpiresIn):
         return f"https://signed.example/{Params['Key']}?exp={ExpiresIn}"
 
@@ -100,6 +104,7 @@ def reset():
     main.db.execute("delete from sms")
     main.db.execute("delete from files")
     main.db.execute("delete from emails")
+    main.db.execute("delete from requests")
     main.db.execute("delete from logins")
     main.codes.clear()
     main.s3.objects.clear()
@@ -327,7 +332,8 @@ def test_portal_not_built_says_so(monkeypatch, tmp_path):
 def test_info_lists_limits_and_services():
     info = c.get("/api/info").json()
     assert info["limits"]["sms_daily"] == 2 and info["limits"]["storage_bytes"] == 1_000_000
-    assert info["services"] == {"sms": True, "storage": True, "email": True, "sign_in": True}
+    assert info["services"] == {"sms": True, "storage": True, "email": True, "sign_in": True,
+                                "compute": False}
     assert info["max_apps"] == main.APPS_PER_MEMBER
 
 
@@ -449,3 +455,66 @@ def test_email_checks_sender_recipients_and_owner():
     r = email(AC, to="bad@x.com")
     assert r.status_code == 422 and "bounced" in r.json()["detail"]
     assert not any(b.get("to") in (["not-an-email"], []) for _, b in calls)
+
+
+def test_deleting_an_app_removes_its_files_history_and_menu_number():
+    switch(AC, storage=True)
+    files(AC, "put", "a.txt", content=b"hi")
+    sms(AC)
+    nalo("*920*260*0#", new=True)
+    kofi = sign_in(KOFI)
+    assert kofi.delete(f"/api/apps/{AC['id']}").status_code == 404  # not his
+    assert c.delete(f"/api/apps/{AC['id']}").status_code == 401  # signed out
+    assert me.delete(f"/api/apps/{AC['id']}").status_code == 204
+    assert not main.s3.objects and main.get_app(AC["id"]) is None
+    for table in ("files", "sms", "requests"):
+        assert main.db.execute(f"select count(*) from {table} where app_id = ?", (AC["id"],)).fetchone()[0] == 0
+    assert "AutoCare" not in nalo("*920*260#", new=True, sid="S2")["MSG"]
+    assert sms(AC).status_code == 404
+    assert me.delete(f"/api/apps/{AC['id']}").status_code == 404
+
+
+def test_logs_show_callbacks_and_backend_calls_with_their_problems(monkeypatch):
+    nalo("*920*260*0#", new=True)  # works
+    nalo("*920*260*1#", new=True, sid="S2")  # its endpoint answers 500
+    sms(AC)
+    sms(AC, to="12")  # bad number
+    sms(AC, secret="wrong")  # not the owner: never logged
+    log = me.get("/api/logs").json()
+    assert log["days"] == 14
+    rows = [(e["app"], e["kind"], e["status"], e["note"]) for e in log["entries"]]
+    assert ("Air Quality Watch", "ussd", 500, "Your endpoint answered 500") in rows
+    assert ("AutoCare", "ussd", 200, None) in rows
+    assert ("AutoCare", "sms", 422, "to must be a Ghana number, e.g. 0241234567 or 233241234567") in rows
+    assert ("AutoCare", "sms", 200, None) in rows and len(rows) == 4
+    problems = me.get("/api/logs", params={"problems": "true"}).json()["entries"]
+    assert {e["status"] for e in problems} == {500, 422}
+    only = me.get("/api/logs", params={"app": AC["id"], "kind": "sms"}).json()["entries"]
+    assert [e["status"] for e in only] == [422, 200] and only[0]["path"] == "/sms"
+    assert sign_in(KOFI).get("/api/logs", params={"app": AC["id"]}).json()["entries"] == []
+    # older than 14 days goes
+    main.db.execute("update requests set created_at = '2000-01-01T00:00:00+00:00'")
+    assert me.get("/api/logs").json()["entries"] == []
+
+
+def test_compute_is_passed_through_with_the_member_and_their_app_secret(monkeypatch):
+    seen = []
+
+    def fake_compute(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.method == "DELETE":
+            return httpx.Response(204)
+        return httpx.Response(201, json={"ok": True, "body": json.loads(request.content or b"null")})
+    assert me.get("/api/compute/groups").status_code == 503  # not switched on
+    monkeypatch.setattr(main, "COMPUTE_URL", "http://compute")
+    monkeypatch.setattr(main, "COMPUTE_KEY", "kit")
+    monkeypatch.setattr(main, "compute_client", httpx.AsyncClient(transport=httpx.MockTransport(fake_compute)))
+    assert c.get("/api/compute/groups").status_code == 401
+    r = me.post("/api/compute/stacks", json={"group": "g", "name": "abc", "toolkit_app_id": AC["id"],
+                                             "toolkit_app_secret": "forged"})
+    assert r.status_code == 201 and r.json()["body"]["toolkit_app_secret"] == AC["secret"]
+    assert seen[-1].headers["x-member"] == AMA and seen[-1].headers["authorization"] == "Bearer kit"
+    assert me.post("/api/compute/stacks", json={"toolkit_app_id": "ffffffff"}).status_code == 404
+    assert me.delete("/api/compute/stacks/a1b2c3d4").status_code == 204
+    assert me.get("/api/compute/admin/secrets").status_code == 404
+    assert me.get("/api/info").json()["services"]["compute"]

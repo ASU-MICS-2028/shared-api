@@ -32,7 +32,7 @@ export interface Info {
   service_code: string;
   menu: string;
   limits: Limits;
-  services: { sms: boolean; storage: boolean; email: boolean; sign_in: boolean };
+  services: { sms: boolean; storage: boolean; email: boolean; sign_in: boolean; compute: boolean };
   max_apps: number;
 }
 
@@ -64,6 +64,87 @@ export interface Activity {
   files: StoredFile[];
 }
 
+export interface LogEntry {
+  app_id: string;
+  app: string;
+  kind: "ussd" | "sms" | "email" | "files";
+  method: string;
+  path: string;
+  status: number;
+  ms: number;
+  note: string | null;
+  at: string;
+}
+
+export interface Logs {
+  days: number;
+  slow_ms: number;
+  entries: LogEntry[];
+}
+
+// ---------- compute ----------
+export type EnvName = "dev" | "staging" | "production";
+export type EnvStatus = "not deployed" | "building" | "running" | "failed" | "crashed" | "stopped";
+export type StepState = "waiting" | "running" | "done" | "failed";
+
+export interface Env {
+  env: EnvName;
+  branch: string;
+  address: string;
+  url: string;
+  memory_mb: number;
+  status: EnvStatus;
+  problem: string | null;
+  deployed_at: string | null;
+  stopped_at: string | null;
+  database: boolean;
+  lease_until: string | null;
+  days_left: number | null;
+  grace: boolean;
+}
+
+export interface Stack {
+  id: string;
+  group: string;
+  code: string;
+  name: string;
+  kind: "web" | "compose" | "model";
+  repo: string;
+  database: boolean;
+  toolkit_app_id: string | null;
+  created_by: string;
+  created_at: string;
+  limits: { memory_max_mb: number; admin_max_mb: number };
+  steps: { n: number; name: string; state: StepState; message: string | null; at: string | null }[];
+  envs: Env[];
+}
+
+export interface Capacity {
+  used_mb: number;
+  limit_mb: number;
+  server_mb: number;
+  building: number;
+}
+
+export interface Group {
+  prefix: string;
+  code: string;
+  members: string[];
+  mine: boolean;
+  stacks: Stack[];
+  max_stacks: number;
+}
+
+export interface Groups {
+  groups: Group[];
+  capacity: Capacity;
+  admin: boolean;
+  repo_owner: string;
+  can_make_repos: boolean;
+  kinds: Record<Stack["kind"], { memory: number; max: number }>;
+  domain: string;
+}
+
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
     super(message);
@@ -75,7 +156,7 @@ export async function api<T>(path: string, opts: RequestInit = {}): Promise<T> {
     ...opts,
     headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
   });
-  const data = await res.json().catch(() => ({}));
+  const data = res.status === 204 ? {} : await res.json().catch(() => ({}));
   if (!res.ok) {
     const d = data.detail;
     const message = Array.isArray(d)
@@ -92,10 +173,17 @@ export const post = <T>(path: string, body?: unknown) =>
 export const patch = <T>(path: string, body: unknown) =>
   api<T>(path, { method: "PATCH", body: JSON.stringify(body) });
 
+export const del = (path: string) => api<void>(path, { method: "DELETE" });
+
 export function bytes(n: number): string {
   if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)} MB`;
   if (n >= 1_000) return `${Math.round(n / 1_000)} KB`;
   return `${n} B`;
+}
+
+export function until(iso: string): string {
+  const d = new Date(iso);
+  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
 }
 
 export function when(iso: string): string {

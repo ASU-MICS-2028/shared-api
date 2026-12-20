@@ -7,6 +7,7 @@ interface Console {
   me: Me;
   reload: () => Promise<void>;
   replaceApp: (a: App) => void;
+  removeApp: (id: string) => void;
 }
 const ConsoleContext = createContext<Console | null>(null);
 export const useConsole = () => useContext(ConsoleContext)!;
@@ -14,6 +15,8 @@ export const useConsole = () => useContext(ConsoleContext)!;
 const nav: [string, string, IconName][] = [
   ["/console", "Home", "home"],
   ["/console/apps", "Apps", "apps"],
+  ["/console/stacks", "Stacks", "server"],
+  ["/console/logs", "Logs", "logs"],
   ["/console/usage", "Usage", "usage"],
 ];
 
@@ -34,6 +37,8 @@ export default function ConsoleLayout() {
 
   const replaceApp = (a: App) =>
     setMe((m) => m && { ...m, apps: m.apps.some((x) => x.id === a.id) ? m.apps.map((x) => (x.id === a.id ? a : x)) : [...m.apps, a] });
+
+  const removeApp = (id: string) => setMe((m) => m && { ...m, apps: m.apps.filter((x) => x.id !== id) });
 
   const signOut = async () => {
     await post("/api/logout").catch(() => {});
@@ -59,7 +64,7 @@ export default function ConsoleLayout() {
       <main className="main">
         {error && <p className="error" role="alert">{error}</p>}
         {me ? (
-          <ConsoleContext.Provider value={{ me, reload, replaceApp }}><Outlet /></ConsoleContext.Provider>
+          <ConsoleContext.Provider value={{ me, reload, replaceApp, removeApp }}><Outlet /></ConsoleContext.Provider>
         ) : !error && <p className="muted">Loading…</p>}
       </main>
     </div>

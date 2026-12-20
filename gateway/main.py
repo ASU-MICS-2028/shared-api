@@ -21,6 +21,8 @@ from urllib.parse import urlencode, urlparse
 
 import boto3
 import httpx
+from fastapi.exception_handlers import http_exception_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi import BackgroundTasks, Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -55,6 +57,8 @@ VMS_API_KEY = os.environ.get("VMS_API_KEY", "")
 # Domains verified in VMS that apps may send from, e.g. "asumics.online"; the first is the default
 EMAIL_DOMAINS = [d.strip().lower() for d in os.environ.get("EMAIL_DOMAINS", "").split(",") if d.strip()]
 EMAIL_DAILY_LIMIT = int(os.environ.get("EMAIL_DAILY_LIMIT", "100"))  # recipients per app per day, it's our credit
+COMPUTE_URL = os.environ.get("COMPUTE_URL", "")  # the compute service, which holds the Coolify token
+COMPUTE_KEY = os.environ.get("COMPUTE_KEY", "")
 APPS_PER_MEMBER = 5  # the daily limits are per app, so this caps what one person can spend
 LOGIN_DAYS = 30
 
@@ -87,12 +91,37 @@ db.execute("create table if not exists files(app_id text not null, name text not
            " content_type text not null, created_at text not null, primary key (app_id, name))")
 db.execute("create table if not exists sms(app_id text not null, msisdn text not null, ok integer not null,"
            " job_id text, created_at text not null)")
+# One row per USSD callback and per call an app's backend makes, kept LOG_DAYS for the Logs page.
+db.execute("create table if not exists requests(app_id text not null, kind text not null, method text not null,"
+           " path text not null, status integer not null, ms integer not null, note text, created_at text not null)")
+db.execute("create index if not exists requests_by_app on requests(app_id, created_at)")
+LOG_DAYS = 14
+SLOW_MS = 2000  # Nalo gives up on a menu after about 4 seconds, so 2 is worth a warning
 
 # ponytail: in-memory sessions, one process only; move to Redis if we ever run replicas
 sessions: dict[str, dict] = {}
 client = httpx.AsyncClient(timeout=APP_TIMEOUT)
 
 app = FastAPI(title="Shared toolkit", docs_url=None, redoc_url=None)
+
+
+BACKEND_CALL = re.compile(r"/api/apps/([0-9a-f]{8})/(sms|email|files)(/.*)?")
+
+
+@app.middleware("http")
+async def log_backend_calls(request: Request, call_next):
+    """Calls from a team's backend (they carry X-App-Secret) go in the request log, failed ones too."""
+    m = BACKEND_CALL.fullmatch(request.url.path)
+    if not m or "x-app-secret" not in request.headers:
+        return await call_next(request)
+    started = time.monotonic()
+    response = await call_next(request)
+    a = get_app(m[1])
+    if a is not None and hmac.compare_digest(a["secret"].encode(), request.headers["x-app-secret"].encode()):
+        note = getattr(request.state, "problem", None)  # only owners see the log, so log only real owners
+        record(a["id"], "files" if m[2] == "files" else m[2], request.method, request.url.path.split(f"/{m[1]}", 1)[1],
+               response.status_code, started, note)
+    return response
 
 
 @app.middleware("http")
@@ -104,6 +133,13 @@ async def same_origin_only(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Frame-Options"] = "DENY"
     return response
+
+
+@app.exception_handler(StarletteHTTPException)
+async def remember_problem(request: Request, exc: StarletteHTTPException):
+    """Keeps the error's words for the request log; the answer itself is FastAPI's usual one."""
+    request.state.problem = str(exc.detail)
+    return await http_exception_handler(request, exc)
 
 
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -197,6 +233,7 @@ def decode_response(fmt: str, r: httpx.Response) -> tuple[str, bool]:
 async def call_app(a, key: str, s: dict, phone: str, network: str, simulated: bool):
     body, ctype = encode_request(a["format"], key, s, phone, network, simulated)
     ts = str(int(time.time()))
+    started, status, note = time.monotonic(), 0, None
     try:
         await check_url(a["url"])
         r = await client.post(
@@ -209,11 +246,39 @@ async def call_app(a, key: str, s: dict, phone: str, network: str, simulated: bo
                 "X-USSD-Simulated": "1" if simulated else "0",
             },
         )
+        status = r.status_code
         r.raise_for_status()
         return decode_response(a["format"], r)
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
         log.warning("app %s failed: %s", a["id"], type(e).__name__)
+        note = callback_problem(e, status)
         return f"{a['name']} is not available right now. Please try again later.", False
+    finally:
+        record(a["id"], "ussd", "POST", "simulator" if simulated else "callback", status, started, note)
+
+
+def callback_problem(e: Exception, status: int) -> str:
+    """What went wrong, in words a student can act on."""
+    if isinstance(e, httpx.TimeoutException):
+        return f"No reply within {APP_TIMEOUT:g} s"
+    if isinstance(e, httpx.HTTPStatusError):
+        return f"Your endpoint answered {status}"
+    if isinstance(e, httpx.HTTPError):
+        return "Couldn't reach your endpoint"
+    if isinstance(e, ValueError) and str(e).startswith(("URL", "Only", "That")):
+        return str(e)
+    return "The reply wasn't in the format this app uses"
+
+
+def record(app_id: str, kind: str, method: str, path: str, status: int, started: float, note: str | None = None):
+    ms = int((time.monotonic() - started) * 1000)
+    db.execute("insert into requests values (?,?,?,?,?,?,?,?)",
+               (app_id, kind, method, path[:200], status, ms, note, datetime.now(UTC).isoformat(timespec="seconds")))
+
+
+def prune_logs() -> None:
+    cutoff = (datetime.now(UTC) - timedelta(days=LOG_DAYS)).isoformat(timespec="seconds")
+    db.execute("delete from requests where created_at < ?", (cutoff,))
 
 
 async def handle(key, phone, text, new, network, simulated, app_id=None):
@@ -459,6 +524,80 @@ async def new_secret(app_id: str, mine: sqlite3.Row = Depends(my_app)):
     """For a leaked secret: the old one stops working at once."""
     db.execute("update apps set secret = ? where id = ?", (secrets.token_hex(32), app_id))
     return public(get_app(app_id))
+
+
+@app.delete("/api/apps/{app_id}", status_code=204)
+async def delete_app(app_id: str, mine: sqlite3.Row = Depends(my_app)):
+    """Gone for good: the menu number, the stored files and everything the app sent."""
+    names = [r["name"] for r in db.execute("select name from files where app_id = ?", (app_id,))]
+    if names and R2_BUCKET:
+        for i in range(0, len(names), 1000):  # the S3 API takes up to 1000 keys a call
+            await asyncio.to_thread(s3.delete_objects, Bucket=R2_BUCKET, Delete={
+                "Objects": [{"Key": f"toolkit/{app_id}/{n}"} for n in names[i:i + 1000]], "Quiet": True})
+    for table in ("files", "sms", "emails", "requests", "apps"):
+        db.execute(f"delete from {table} where {'id' if table == 'apps' else 'app_id'} = ?", (app_id,))  # noqa: S608
+    for k in [k for k, v in sessions.items() if v.get("app") == app_id]:
+        del sessions[k]
+
+
+@app.get("/api/logs")
+async def logs(app: str = "", kind: str = "", problems: bool = False, email: str = Depends(member)):
+    """The member's request log, newest first. problems=true keeps failures and slow replies only."""
+    prune_logs()
+    mine = {a["id"]: a["name"] for a in apps_of(email)}
+    ids = [app] if app else list(mine)
+    if not ids or (app and app not in mine):
+        return {"days": LOG_DAYS, "slow_ms": SLOW_MS, "entries": []}
+    where = f"app_id in ({','.join('?' * len(ids))})"
+    args: list = list(ids)
+    if kind:
+        where += " and kind = ?"
+        args.append(kind)
+    if problems:
+        where += " and (status = 0 or status >= 400 or ms >= ?)"
+        args.append(SLOW_MS)
+    rows = db.execute(f"select * from requests where {where} order by created_at desc, rowid desc limit 200",  # noqa: S608
+                      args).fetchall()
+    return {"days": LOG_DAYS, "slow_ms": SLOW_MS,
+            "entries": [{"app_id": r["app_id"], "app": mine[r["app_id"]], "kind": r["kind"], "method": r["method"],
+                         "path": r["path"], "status": r["status"], "ms": r["ms"], "note": r["note"],
+                         "at": r["created_at"]} for r in rows]}
+
+
+# ---------- compute, passed through to the compute service ----------
+# The kit only says who is asking. The member's own app secret is added here when a stack is
+# linked to one of their apps, so it never travels through the browser.
+
+compute_client = httpx.AsyncClient(timeout=40)
+COMPUTE_PATH = re.compile(r"groups|stacks(/[0-9a-f]{8}(/setup|/envs/(dev|staging|production)(/(deploy|keep|stop|start))?)?)?")
+
+
+@app.api_route("/api/compute/{path:path}", methods=["GET", "POST", "PATCH", "DELETE"])
+async def compute(path: str, request: Request, email: str = Depends(member)):
+    if not COMPUTE_URL or not COMPUTE_KEY:
+        raise HTTPException(503, "Compute isn't switched on yet")
+    if not COMPUTE_PATH.fullmatch(path):
+        raise HTTPException(404, "Not found")
+    body = await request.json() if request.method in ("POST", "PATCH") and await request.body() else None
+    if path == "stacks" and request.method == "POST" and isinstance(body, dict):
+        body.pop("toolkit_app_secret", None)
+        if body.get("toolkit_app_id"):
+            linked = next((a for a in apps_of(email) if a["id"] == body["toolkit_app_id"]), None)
+            if linked is None:
+                raise HTTPException(404, "You have no app with that ID")
+            body["toolkit_app_secret"] = linked["secret"]
+    try:
+        r = await compute_client.request(request.method, f"{COMPUTE_URL.rstrip('/')}/{path}", json=body,
+                                         params=request.query_params,
+                                         headers={"Authorization": f"Bearer {COMPUTE_KEY}", "X-Member": email})
+    except httpx.HTTPError:
+        raise HTTPException(502, "Couldn't reach the compute service") from None
+    if r.status_code == 204:
+        return Response(status_code=204)
+    try:
+        return JSONResponse(r.json(), r.status_code)
+    except ValueError:
+        return JSONResponse({"detail": "The compute service gave an answer we couldn't read"}, 502)
 
 
 # ---------- usage, for the portal ----------
@@ -756,7 +895,8 @@ async def info():
             "services": {"sms": bool(NALO_SMS_API_KEY and NALO_SMS_SENDER_ID),
                          "storage": bool(R2_ENDPOINT and R2_BUCKET and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY),
                          "email": bool(VMS_API_KEY and EMAIL_DOMAINS),
-                         "sign_in": bool(VMS_API_KEY and EMAIL_DOMAINS and MEMBERS)},
+                         "sign_in": bool(VMS_API_KEY and EMAIL_DOMAINS and MEMBERS),
+                         "compute": bool(COMPUTE_URL and COMPUTE_KEY)},
             "max_apps": APPS_PER_MEMBER}
 
 

@@ -23,6 +23,22 @@ Phone ─▶ Nalo ─▶ POST /ussd/nalo/<token> ─▶ root menu (apps with a n
 - Apps are stored in SQLite at `DB_PATH` on a volume. Sessions are kept in memory, so run one instance only.
 - There is no admin page. Members switch things on for their own apps, up to 5 apps each, and the daily limits below apply to each app. To shut someone out, take them off `CLASS_MEMBERS` and restart: their sign-in and all their apps stop working.
 - The portal only accepts public `https` URLs, so the gateway can't be pointed at internal addresses on the server.
+- Every USSD callback and every call an app's backend makes (SMS, email, storage) goes in a request log, kept 14 days, with the status, the time it took and what went wrong in plain words. Members see their own on the Logs page. Calls with a wrong secret aren't logged, so the log only ever shows an app's real owner.
+- Members can delete an app. Its menu number, stored files (from R2 too) and history go with it.
+
+### Compute
+
+```
+Portal ─▶ kit /api/compute/... ─▶ compute (KIT_KEY, X-Member) ─▶ Coolify API (COOLIFY_TOKEN)
+```
+
+`compute/` is a small service of its own, so the Coolify token never sits in the public kit. Only the kit calls it. It runs group projects as stacks: one repo with `dev`, `staging` and `main` branches, deployed as three Coolify apps at `<code>-<name>-dev`, `<code>-<name>-staging` and `<code>-<name>` on the domain. The kit never makes DNS records; a wildcard record covers the addresses.
+
+- Setup is six steps (project, environments, repository, applications, settings, first deploy). Each checks what's there before making anything, so a failed step is fixed and setup is run again.
+- Limits: 2 stacks a group, one build at a time on the server, and no new stack or deploy once running environments would pass `CAPACITY_MB`. Web and compose start at 512 MB (members can raise to 1 GB), models at 1 GB (up to 2 GB). More needs a system admin.
+- Leases: dev and staging run 7 days from the last deploy or Keep running, production 30. A lapsed production lease gets 3 more weeks. `POST /sweep` stops what's past its lease and removes apps stopped for 30 days; run it daily as a Coolify scheduled task: `curl -fsX POST -H "Authorization: Bearer $KIT_KEY" localhost:8000/sweep`.
+- Until the class GitHub App exists, groups come from `CLASS_GROUPS` and stacks connect an existing public repo; making repos is switched off.
+- `compute/fake_coolify.py` answers like Coolify, for the tests and for trying the portal locally.
 
 ## Settings
 
@@ -46,6 +62,21 @@ Phone ─▶ Nalo ─▶ POST /ussd/nalo/<token> ─▶ root menu (apps with a n
 | `EMAIL_DAILY_LIMIT` | Email recipients each app can send to per day (UTC). Default: 100. |
 | `SMS_DAILY_LIMIT` | SMS each app can send per day (UTC), so one team can't burn the credit. Default: 50. |
 | `ALLOW_PRIVATE_URLS` | `1` allows `http://` and private addresses. Local development only. |
+| `COMPUTE_URL`, `COMPUTE_KEY` | The compute service's internal address and the key it expects. Stacks are off until both are set. |
+
+Compute (`compute/Dockerfile`, no public domain):
+
+| Variable | Purpose |
+|---|---|
+| `KIT_KEY` | Same value as the kit's `COMPUTE_KEY`. |
+| `COOLIFY_URL`, `COOLIFY_TOKEN` | `https://server.asumics.online` and an API token with read, write and deploy. Keep the token in Coolify's settings only. |
+| `COOLIFY_SERVER_UUID` | The server stacks run on (`asumics-apps`), never `localhost`. |
+| `CLASS_GROUPS` | One group per line: `<repo prefix> <code>: email, email`, e.g. `nlp-group-3 nlp3: a@ashesi.edu.gh, b@ashesi.edu.gh`. (Not `GROUPS`: bash keeps that name for itself.) |
+| `ADMIN_EMAILS` | System admins, comma-separated. They see every group and can set memory up to 4 GB. |
+| `CAPACITY_MB` | Memory that running environments may take in all. Default 6144 of the server's 8192. |
+| `DOMAIN`, `REPO_OWNER`, `TOOLKIT_URL` | Defaults `asumics.online`, `ASU-MICS-2028`, `https://kit.asumics.online`. |
+| `COOLIFY_GITHUB_APP_UUID` | Coolify's ID for the class GitHub App, once it exists. Until then making repos stays off. |
+| `COMPUTE_DB` | Default `/data/compute.db`. |
 
 ## Development
 
@@ -54,6 +85,12 @@ Phone ─▶ Nalo ─▶ POST /ussd/nalo/<token> ─▶ root menu (apps with a n
 DB_PATH=./dev.db ALLOW_PRIVATE_URLS=1 \
   uv run --python 3.12 --with-requirements requirements.txt uvicorn gateway.main:app --reload
 uv run --python 3.12 --with-requirements requirements.txt --with pytest pytest -q
+
+# compute against the fake Coolify (builds take 6 s; "broken" or "oom" in a repo name fails on purpose)
+FAKE_BUILD_SECONDS=6 uvicorn compute.fake_coolify:app --port 8100
+COMPUTE_DB=./compute.db KIT_KEY=dev COOLIFY_URL=http://127.0.0.1:8100 COOLIFY_TOKEN=fake-token \
+  CLASS_GROUPS='nlp-group-3 nlp3: you@ashesi.edu.gh' uvicorn compute.app:app --port 8200
+# then start the gateway with COMPUTE_URL=http://127.0.0.1:8200 COMPUTE_KEY=dev
 
 # the portal, on port 5173, passing API calls to the gateway
 cd web && npm ci && npm run dev
