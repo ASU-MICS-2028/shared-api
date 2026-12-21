@@ -217,7 +217,8 @@ class FakeGitHub:
             return httpx.Response(200, json={"access_token": f"user-{code}"} if code in self.users
                                   else {"error_description": "The code passed is incorrect or expired."})
         if path == "/user":
-            return httpx.Response(200, json={"login": self.users[auth.split("user-")[1]]})
+            login = self.users[auth.split("user-")[1]]
+            return httpx.Response(200, json={"login": login, "avatar_url": f"https://avatars.githubusercontent.com/u/{len(login)}?v=4"})
         if path == "/orgs/ASU-MICS-2028/installation":
             claims = _jwt.decode(auth.split()[1], _key.public_key(), algorithms=["RS256"])
             assert claims["iss"] == "123"
@@ -228,7 +229,9 @@ class FakeGitHub:
         if path == "/orgs/ASU-MICS-2028/teams":
             return httpx.Response(200, json=[{"slug": s, "name": s.title()} for s in self.teams])
         if path.endswith("/members"):
-            return httpx.Response(200, json=[{"login": x} for x in self.teams[path.split("/")[4]]])
+            return httpx.Response(200, json=[{"login": x, "avatar_url": f"https://avatars.githubusercontent.com/u/{len(x)}?v=4"}
+                                             for x in self.teams[path.split("/")[4]]] + ([{"login": "sneaky", "avatar_url": "https://evil.example/x.png"}]
+                                             if path.split("/")[4] == "cloud-builders" else []))
         if req.method == "POST" and path == "/orgs/ASU-MICS-2028/repos":
             body = _json.loads(req.content)
             self.repos[body["name"]] = {"private": body["private"], "branches": {"main"}, "teams": {}}
@@ -283,7 +286,7 @@ def test_short_codes_are_short_and_unique():
 
 def test_teams_become_groups_once_members_link_github(gh):
     g = c.get("/groups", headers=AMA).json()
-    assert g["github"] == {"ready": True, "can_link": True, "login": None}
+    assert g["github"] == {"ready": True, "can_link": True, "login": None, "avatar": None}
     assert [x["prefix"] for x in g["groups"]] == ["nlp-group-3"]  # from CLASS_GROUPS only
     r = link(AMA, "code-ama")
     assert r.status_code == 200 and r.json() == {"login": "amacodes", "groups": ["nlp-group-3"]}
@@ -332,3 +335,19 @@ def test_github_outage_keeps_the_last_teams(gh, monkeypatch):
     monkeypatch.setattr(compute, "_synced_at", 0.0)
     g = c.get("/groups", headers=AMA).json()
     assert next(x for x in g["groups"] if x["prefix"] == "nlp-group-3")["source"] == "github"
+
+
+def test_github_pictures_come_from_github_only(gh):
+    link(AMA, "code-ama")
+    g = c.get("/groups", headers=AMA).json()
+    assert g["github"]["avatar"] == "https://avatars.githubusercontent.com/u/8?v=4&s=96"
+    nlp = next(x for x in g["groups"] if x["prefix"] == "nlp-group-3")
+    ama = next(p for p in nlp["people"] if p["linked"])
+    assert ama == {"email": "ama@school.example", "login": "amacodes", "avatar": "https://avatars.githubusercontent.com/u/8?v=4&s=96",
+                   "linked": True}
+    assert [p["login"] for p in nlp["people"] if not p["linked"]] == ["kofi-k", "yaw"]
+    assert all(p["avatar"].startswith("https://avatars.githubusercontent.com/") for p in nlp["people"] if p["login"])
+    assert next(p for p in nlp["people"] if p["email"] == "kofi@school.example")["avatar"] is None  # added by hand, no GitHub
+    assert c.get("/github/me", headers=AMA).json()["login"] == "amacodes"
+    assert c.get("/github/me", headers=YAW).json() == {"login": None, "avatar": None}
+    assert compute.avatar("sneaky") is None  # a picture from anywhere else is never kept

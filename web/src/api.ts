@@ -135,6 +135,14 @@ export interface Group {
   max_stacks: number;
   source: "github" | "config";
   unlinked: string[];
+  people: Person[];
+}
+
+export interface Person {
+  email: string | null;
+  login: string | null;
+  avatar: string | null;
+  linked: boolean;
 }
 
 export interface Groups {
@@ -145,7 +153,7 @@ export interface Groups {
   can_make_repos: boolean;
   kinds: Record<Stack["kind"], { memory: number; max: number }>;
   domain: string;
-  github: { ready: boolean; can_link: boolean; login: string | null };
+  github: { ready: boolean; can_link: boolean; login: string | null; avatar: string | null };
 }
 
 export class ApiError extends Error {

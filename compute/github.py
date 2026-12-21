@@ -81,7 +81,8 @@ class GitHub:
         teams = []
         for t in await self.pages(f"/orgs/{self.org}/teams"):
             members = await self.pages(f"/orgs/{self.org}/teams/{t['slug']}/members")
-            teams.append({"slug": t["slug"], "name": t["name"], "logins": sorted(m["login"].lower() for m in members)})
+            teams.append({"slug": t["slug"], "name": t["name"], "logins": sorted(m["login"].lower() for m in members),
+                          "avatars": {m["login"].lower(): m.get("avatar_url", "") for m in members}})
         return teams
 
     # ---------- linking a member ----------
@@ -89,8 +90,8 @@ class GitHub:
         return f"{WEB}/login/oauth/authorize?" + urlencode(
             {"client_id": self.client_id, "state": state, "redirect_uri": redirect_uri, "allow_signup": "false"})
 
-    async def login_for_code(self, code: str, redirect_uri: str) -> str:
-        """Swaps the OAuth code for a user token, asks whose it is, and forgets the token."""
+    async def login_for_code(self, code: str, redirect_uri: str) -> tuple[str, str]:
+        """Swaps the OAuth code for a user token, asks whose it is, and forgets the token. Gives login and avatar."""
         try:
             r = await self.http.post(f"{WEB}/login/oauth/access_token", headers={"Accept": "application/json"},
                                      data={"client_id": self.client_id, "client_secret": self.client_secret,
@@ -101,7 +102,7 @@ class GitHub:
         if "access_token" not in data:
             raise GitHubError(400, data.get("error_description") or "GitHub didn't accept that sign-in. Try again")
         user = await self.call("GET", "/user", token=data["access_token"])
-        return user["login"].lower()
+        return user["login"].lower(), user.get("avatar_url", "")
 
     # ---------- repos ----------
     async def repo_exists(self, name: str) -> bool:

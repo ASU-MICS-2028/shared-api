@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { type Capacity, type Group, type Stack } from "../../api";
 import { useInfo } from "../../info";
-import { Bar, Banner, Card, Chip, Icon, PageHead, useToast } from "../../ui";
+import { Avatar, Bar, Banner, Card, Chip, Icon, PageHead, useToast } from "../../ui";
 import { ENV_LABEL, EnvStatus, KINDS, useGroups } from "./compute";
 
 export function CapacityCard({ c }: { c: Capacity }) {
@@ -46,9 +46,13 @@ function GroupSection({ g }: { g: Group }) {
       <div className="group-head">
         <span className="row">
           <h2 id={`g-${g.prefix}`}>{g.prefix}</h2>
-          <span className="people" title={g.members.join(", ")}>
-            {g.members.slice(0, 5).map((m) => <span key={m} className="avatar" aria-hidden="true">{m.charAt(0)}</span>)}
-            <span className="sr">{g.members.length} members: {g.members.join(", ")}</span>
+          <span className="people row">
+            {g.people.slice(0, 6).map((p) => (
+              <Avatar key={p.login ?? p.email!} src={p.avatar} name={p.login ?? p.email!} size={28} faded={!p.linked}
+                title={p.linked ? `${p.login ?? p.email}` : `${p.login}, not linked yet`} />
+            ))}
+            {g.people.length > 6 && <span className="people-more">+{g.people.length - 6}</span>}
+            <span className="sr">{g.members.length} linked members: {g.members.join(", ")}</span>
           </span>
           {!g.mine && <Chip icon="shield">Admin view</Chip>}
           {g.source === "github" && <Chip icon="source">GitHub team</Chip>}
@@ -72,9 +76,9 @@ function GroupSection({ g }: { g: Group }) {
   );
 }
 
-function LinkGitHub({ login }: { login: string | null }) {
+function LinkGitHub({ login, avatar }: { login: string | null; avatar: string | null }) {
   if (login) {
-    return <p className="muted small note"><Icon name="source" size={14} /><span>Linked to GitHub as <strong>{login}</strong>. Your groups follow your teams.</span></p>;
+    return <p className="muted small note"><Avatar src={avatar} name={login} size={20} /><span>Linked to GitHub as <strong>{login}</strong>. Your groups follow your teams.</span></p>;
   }
   return (
     <Banner tone="info" icon="source" title="Link GitHub to see your group"
@@ -114,7 +118,7 @@ export default function Stacks() {
       {error && <Banner tone="err" title="Couldn't load your stacks">{error.message}</Banner>}
       {!groups ? <p className="muted">Loading…</p> : (
         <>
-          {groups.github.can_link && <LinkGitHub login={groups.github.login} />}
+          {groups.github.can_link && <LinkGitHub login={groups.github.login} avatar={groups.github.avatar} />}
           <div className="grid2"><CapacityCard c={groups.capacity} /></div>
           {groups.groups.length === 0 ? (
             <Card className="empty">
