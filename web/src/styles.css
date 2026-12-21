@@ -245,10 +245,11 @@ input:disabled { background: var(--bg); color: var(--text-faint); }
 .console { isolation: isolate; }
 .skyline { display: none; pointer-events: none; z-index: -1;
   -webkit-mask: var(--skyline) no-repeat; mask: var(--skyline) no-repeat; }
-/* the whole picture, never cropped or stretched: contain keeps its 7.6:1 shape, centred along the bottom */
-.skyline-main { position: fixed; left: 240px; right: 0; bottom: 0; height: clamp(56px, 7vw, 120px);
+/* fills the width edge to edge; its height follows the picture's own 1800:237 shape, so no side
+   and no top is ever cut. Sits on the bottom of the window. */
+.skyline-main { position: fixed; left: 240px; right: 0; bottom: 0; aspect-ratio: 1800 / 237;
   background: var(--text); opacity: 0.07;
-  -webkit-mask-size: contain; mask-size: contain; -webkit-mask-position: center bottom; mask-position: center bottom; }
+  -webkit-mask-size: 100% 100%; mask-size: 100% 100%; -webkit-mask-position: center bottom; mask-position: center bottom; }
 /* the sidebar is narrow, so there the whole skyline is small */
 .side { isolation: isolate; }
 .skyline-side { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: #fff; opacity: 0.14;
