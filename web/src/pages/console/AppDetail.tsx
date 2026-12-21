@@ -190,7 +190,7 @@ function Ussd({ app, save }: { app: App; save: Save }) {
         </Field>
         <Err error={error} />
         <div className="row"><button className="btn btn-primary"><Icon name="save" />Save</button>
-          <Link to="/docs#ussd" className="link"><Icon name="docs" size={14} />Request format</Link></div>
+          <Link to="/console/docs#ussd" className="link"><Icon name="docs" size={14} />Request format</Link></div>
       </form>
       <div className="side-col stack">
         <Simulator appId={app.id} caption={`Dials ${app.name} directly`} serviceCode={service_code} />
@@ -200,9 +200,9 @@ function Ussd({ app, save }: { app: App; save: Save }) {
 }
 
 const KIND = {
-  sms: { label: "SMS", doc: "/docs#sms", icon: "sms", text: "Send to Ghana numbers from your backend." },
-  storage: { label: "Storage", doc: "/docs#storage", icon: "storage", text: "A private space for your app's files." },
-  email: { label: "Email", doc: "/docs#email", icon: "email", text: "HTML email from an @asumics.online address." },
+  sms: { label: "SMS", doc: "/console/docs#sms", icon: "sms", text: "Send to Ghana numbers from your backend." },
+  storage: { label: "Storage", doc: "/console/docs#storage", icon: "storage", text: "A private space for your app's files." },
+  email: { label: "Email", doc: "/console/docs#email", icon: "email", text: "HTML email from an @asumics.online address." },
 } as const;
 
 function Service({ app, save, kind, activity }: { app: App; save: Save; kind: keyof typeof KIND; activity: Activity | null }) {

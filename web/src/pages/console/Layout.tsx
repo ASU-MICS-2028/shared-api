@@ -18,6 +18,7 @@ const nav: [string, string, IconName][] = [
   ["/console/stacks", "Stacks", "server"],
   ["/console/logs", "Logs", "logs"],
   ["/console/usage", "Usage", "usage"],
+  ["/console/docs", "Docs", "docs"],
 ];
 
 export default function ConsoleLayout() {
@@ -57,7 +58,6 @@ export default function ConsoleLayout() {
           {nav.map(([to, label, icon]) => (
             <NavLink key={to} to={to} end={to === "/console"} className="side-link"><Icon name={icon} />{label}</NavLink>
           ))}
-          <Link to="/docs" className="side-link"><Icon name="docs" />Docs</Link>
         </nav>
         <button type="button" className="side-link side-out" onClick={signOut}><Icon name="out" />Sign out</button>
       </aside>

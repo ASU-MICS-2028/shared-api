@@ -191,6 +191,7 @@ input:disabled { background: var(--bg); color: var(--text-faint); }
 .sign-card { width: min(440px, 100%); padding: var(--s6); display: flex; flex-direction: column; gap: var(--s5); }
 .sign-card h1 { font-size: var(--t-xl); margin-bottom: var(--s1); }
 .docs { display: grid; grid-template-columns: 240px minmax(0, 760px); gap: var(--s7); padding: var(--s6) var(--s7) var(--s8); }
+.docs-in-console { padding: 0; }
 .docs-nav { position: sticky; top: var(--s5); align-self: start; display: flex; flex-direction: column; gap: 2px; }
 .docs-nav a { display: flex; gap: var(--s3); align-items: center; min-height: 44px; padding: 0 var(--s3); border-radius: var(--r-sm); color: var(--text-muted); text-decoration: none; font-size: var(--t-sm); font-weight: 600; }
 .docs-nav a:hover { background: var(--surface-sunk); color: var(--text); }

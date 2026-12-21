@@ -25,14 +25,22 @@ function Codes({ rows }: { rows: [string, string][] }) {
 }
 
 export default function Docs() {
+  return <PublicPage><DocsContent /></PublicPage>;
+}
+
+// The same docs inside the console, so signed-in members keep their sidebar
+export function ConsoleDocs() {
+  return <DocsContent inConsole />;
+}
+
+function DocsContent({ inConsole = false }: { inConsole?: boolean }) {
   const { limits, service_code } = useInfo();
   const { hash } = useLocation();
   useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [hash]);
   const storage = bytes(limits.storage_bytes), file = bytes(limits.file_bytes);
 
   return (
-    <PublicPage>
-      <div className="docs">
+      <div className={inConsole ? "docs docs-in-console" : "docs"}>
         <nav className="docs-nav" aria-label="Docs">
           {sections.map(([id, label, icon]) => <a key={id} href={`#${id}`}><Icon name={icon} />{label}</a>)}
         </nav>
@@ -44,7 +52,9 @@ export default function Docs() {
             <div className="actions">
               <CopyButton text={agentPrompt} label="Agent prompt">Agent prompt</CopyButton>
               <a className="btn btn-secondary" href="/agent.md"><Icon name="file" />agent.md</a>
-              <Link className="btn btn-primary" to="/sign-in">Sign in</Link>
+              {inConsole
+                ? <Link className="btn btn-primary" to="/console/apps"><Icon name="apps" />Your apps</Link>
+                : <Link className="btn btn-primary" to="/sign-in">Sign in</Link>}
             </div>
           </section>
 
@@ -128,6 +138,5 @@ X-App-Secret: <your secret>
           </section>
         </article>
       </div>
-    </PublicPage>
   );
 }
