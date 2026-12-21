@@ -76,10 +76,8 @@ function GroupSection({ g }: { g: Group }) {
   );
 }
 
-function LinkGitHub({ login, avatar }: { login: string | null; avatar: string | null }) {
-  if (login) {
-    return <p className="muted small note"><Avatar src={avatar} name={login} size={20} /><span>Linked to GitHub as <strong>{login}</strong>. Your groups follow your teams.</span></p>;
-  }
+function LinkGitHub({ login }: { login: string | null }) {
+  if (login) return null;  // linked: the toast said so once, and the sidebar shows their picture
   return (
     <Banner tone="info" icon="source" title="Link GitHub to see your group"
       action={<a className="btn btn-primary" href="/api/github/link"><Icon name="source" />Link GitHub</a>}>
@@ -118,7 +116,7 @@ export default function Stacks() {
       {error && <Banner tone="err" title="Couldn't load your stacks">{error.message}</Banner>}
       {!groups ? <p className="muted">Loading…</p> : (
         <>
-          {groups.github.can_link && <LinkGitHub login={groups.github.login} avatar={groups.github.avatar} />}
+          {groups.github.can_link && <LinkGitHub login={groups.github.login} />}
           <div className="grid2"><CapacityCard c={groups.capacity} /></div>
           {groups.groups.length === 0 ? (
             <Card className="empty">
