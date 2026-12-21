@@ -3,6 +3,7 @@ import { agentPrompt, bytes } from "../../api";
 import { useInfo } from "../../info";
 import { Bar, Banner, ButtonLink, Card, CopyButton, Icon, PageHead, Stat, type IconName } from "../../ui";
 import { useConsole } from "./Layout";
+import { useGroups } from "./compute";
 import { AppCard, NewAppCard, useUsage } from "./shared";
 
 function greeting() {
@@ -14,6 +15,9 @@ export default function Home() {
   const { me } = useConsole();
   const { limits, services } = useInfo();
   const usage = useUsage();
+  const { groups, error: groupsError } = useGroups();
+  const mine = groups?.groups.filter((g) => g.mine) ?? [];
+  const stackCount = mine.reduce((t, g) => t + g.stacks.length, 0);
   const raw = me.email.split("@")[0].split(/[._]/)[0];
   const name = raw.charAt(0).toUpperCase() + raw.slice(1);
   const sum = (k: "sms_today" | "emails_today" | "storage_bytes") => usage?.apps.reduce((n, a) => n + a[k], 0) ?? 0;
@@ -43,6 +47,16 @@ export default function Home() {
       )}
 
       <div className="grid4">
+        {!groupsError && (
+          <Link to="/console/stacks" className="stat-link" aria-label={groups ? `Groups: ${mine.length}. Open stacks` : "Groups"}>
+            <Stat icon="users" label="Groups" value={groups ? mine.length : "…"}>
+              <span className="muted small">
+                {!groups ? "Loading" : mine.length === 0 ? "Link GitHub to join your teams"
+                  : `${stackCount} ${stackCount === 1 ? "stack" : "stacks"} across them`}
+              </span>
+            </Stat>
+          </Link>
+        )}
         <Stat icon="apps" label="Apps" value={n} of={me.max_apps}><Bar value={n} max={me.max_apps} /></Stat>
         <Stat icon="sms" label="SMS today" value={sum("sms_today")}><span className="muted small">{limits.sms_daily} per app</span></Stat>
         <Stat icon="email" label="Emails today" value={sum("emails_today")}><span className="muted small">{limits.email_daily} per app</span></Stat>
