@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useNavigate, useSearchParams } from "react-router-dom";
+import skyline from "../../assets/skyline.png";
 import { api, ApiError, post, type App, type Me } from "../../api";
 import { Icon, Mark, type IconName } from "../../ui";
 
@@ -46,8 +47,19 @@ export default function ConsoleLayout() {
     navigate("/sign-in");
   };
 
+  // Where the Ghana skyline sits while we choose: ?skyline=main|side|both|off, remembered in this browser
+  const [params] = useSearchParams();
+  const asked = params.get("skyline");
+  let place = asked;
+  try {
+    if (asked) localStorage.setItem("kit-skyline", asked);
+    else place = localStorage.getItem("kit-skyline");
+  } catch { /* storage can be off; the default still works */ }
+  if (!place || !["main", "side", "both", "off"].includes(place)) place = "main";
+  const art = { "--skyline": `url(${skyline})` } as React.CSSProperties;
+
   return (
-    <div className="console">
+    <div className="console" data-skyline={place} style={art}>
       <aside className="side">
         <Link to="/console" className="brand"><Mark /> shared toolkit</Link>
         <div className="who" title={me ? `Signed in as ${me.email}` : undefined}>
@@ -60,12 +72,14 @@ export default function ConsoleLayout() {
           ))}
         </nav>
         <button type="button" className="side-link side-out" onClick={signOut}><Icon name="out" />Sign out</button>
+        <div className="skyline skyline-side" aria-hidden="true" />
       </aside>
       <main className="main">
         {error && <p className="error" role="alert">{error}</p>}
         {me ? (
           <ConsoleContext.Provider value={{ me, reload, replaceApp, removeApp }}><Outlet /></ConsoleContext.Provider>
         ) : !error && <p className="muted">Loading…</p>}
+        <div className="skyline skyline-main" aria-hidden="true" />
       </main>
     </div>
   );
