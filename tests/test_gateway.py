@@ -544,3 +544,28 @@ def test_github_linking_goes_through_compute(monkeypatch):
     assert "cancelled" in r.headers["location"]
     assert c.get("/api/github/link", follow_redirects=False).status_code == 401
     assert {x[2] for x in calls} == {AMA}
+
+
+def test_emails_escape_what_they_are_given_and_say_it_all_in_plain_text():
+    from gateway import emails
+    for make in emails.SAMPLES.values():
+        subject, html, text = make()
+        assert subject and "<!DOCTYPE html>" in html and "/static/email/skyline.png" in html
+        assert "kit.asumics.online" in text
+    _, html, text = emails.lease_ending('<script>alert(1)</script>', "dev", "x.asumics.online", 1, "a1b2c3d4")
+    assert "<script>" not in html and "&lt;script&gt;" in html and "1 day " in text
+    subject, html, text = emails.sign_in_code("123456")
+    assert subject == "123456 is your toolkit sign-in code" and "123456" in html and "123456" in text
+
+
+def test_sign_in_sends_the_designed_email(monkeypatch):
+    sent = []
+
+    async def capture(payload, headers=None):
+        sent.append(payload)
+        return True, 202, {}
+    monkeypatch.setattr(main, "vms_send", capture)
+    import asyncio
+    asyncio.run(main.send_code("ama@ashesi.edu.gh", "654321"))
+    assert sent[0]["subject"] == "654321 is your toolkit sign-in code"
+    assert "shared toolkit" in sent[0]["html"] and "654321" in sent[0]["text"]

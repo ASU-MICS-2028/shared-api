@@ -28,6 +28,8 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from gateway import emails
+
 log = logging.getLogger("ussd")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # don't log every app request URL
@@ -368,12 +370,10 @@ class VerifyIn(LoginIn):
 
 
 async def send_code(email: str, code: str) -> None:
-    html = (f"<p>Your sign-in code is</p><p style='font-size:28px;letter-spacing:4px'><b>{code}</b></p>"
-            "<p>It works for 10 minutes. If you didn't ask for it, ignore this email.</p>")
+    subject, html, text = emails.sign_in_code(code)
     ok, status, _ = await vms_send({
         "from": f"Shared toolkit <no-reply@{EMAIL_DOMAINS[0]}>", "to": [email],
-        "subject": f"{code} is your toolkit sign-in code", "html": html,
-        "text": f"Your sign-in code is {code}. It works for 10 minutes."})
+        "subject": subject, "html": html, "text": text})
     if not ok:
         log.warning("sign-in code not sent: vms status %r", status)
 
