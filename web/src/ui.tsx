@@ -299,3 +299,19 @@ export function Simulator({ appId, caption, serviceCode }: { appId?: string; cap
     </div>
   );
 }
+
+
+// A GitHub picture when there is one, the first letter otherwise (or if the picture won't load).
+export function Avatar({ src, name, size = 32, faded = false, title }: {
+  src?: string | null; name: string; size?: number; faded?: boolean; title?: string;
+}) {
+  const [broken, setBroken] = useState(false);
+  const style = { width: size, height: size };
+  return (
+    <span className={`avatar ${faded ? "avatar-faded" : ""}`} style={style} title={title} aria-hidden={title ? undefined : true}>
+      {src && !broken
+        ? <img src={src} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
+        : name.charAt(0)}
+    </span>
+  );
+}

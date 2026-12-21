@@ -100,6 +100,7 @@ create table if not exists envs(stack_id text not null, env text not null, branc
     deployment_uuid text, status text not null, problem text, lease_until text, stopped_at text, deployed_at text,
     primary key (stack_id, env));
 create table if not exists links(email text primary key, login text not null unique, linked_at text not null);
+create table if not exists avatars(login text primary key, url text not null);
 create table if not exists teams(slug text primary key, name text not null, code text not null, logins text not null,
     synced_at text not null);
 create table if not exists steps(stack_id text not null, n integer not null, state text not null, message text,
@@ -140,6 +141,8 @@ async def sync_teams(force: bool = False) -> None:
     known = {r["slug"]: r["code"] for r in db.execute("select slug, code from teams")}
     taken = {g["code"] for g in CONFIG_GROUPS.values()} | set(known.values())
     for t in teams:
+        for login, url in t.get("avatars", {}).items():
+            save_avatar(login, url)
         code = known.get(t["slug"]) or CONFIG_GROUPS.get(t["slug"], {}).get("code") or short_code(t["slug"], taken)
         taken.add(code)
         db.execute("insert into teams values (?,?,?,?,?) on conflict(slug) do update set name = excluded.name,"
@@ -148,6 +151,28 @@ async def sync_teams(force: bool = False) -> None:
     gone = {r["slug"] for r in db.execute("select slug from teams")} - {t["slug"] for t in teams}
     for slug in gone:  # a deleted team stops being a group; its stacks stay, visible to admins
         db.execute("delete from teams where slug = ?", (slug,))
+
+
+def save_avatar(login: str, url: str) -> None:
+    """GitHub's public profile picture. Only github.com addresses, so the portal loads nothing else."""
+    if url.startswith("https://avatars.githubusercontent.com/"):
+        db.execute("insert into avatars values (?,?) on conflict(login) do update set url = excluded.url", (login, url))
+
+
+def avatar(login: str | None) -> str | None:
+    row = db.execute("select url from avatars where login = ?", (login,)).fetchone() if login else None
+    if not row:
+        return None
+    return row["url"] + ("&" if "?" in row["url"] else "?") + "s=96"  # small, retina-sharp at 48 px
+
+
+def people(g: dict) -> list[dict]:
+    """Everyone in a group for the portal: linked members with their email, then teammates yet to link."""
+    by_email = {r["email"]: r["login"] for r in db.execute("select email, login from links")}
+    out = [{"email": e, "login": by_email.get(e), "avatar": avatar(by_email.get(e)), "linked": True}
+           for e in sorted(g["members"])]
+    out += [{"email": None, "login": x, "avatar": avatar(x), "linked": False} for x in g["unlinked"]]
+    return out
 
 
 def all_groups() -> dict[str, dict]:
@@ -506,10 +531,12 @@ async def groups(who: Caller = Depends(caller)):
             await refresh(s["id"])
         out.append({"prefix": grp, "code": g["code"], "members": sorted(g["members"]),
                     "mine": grp in who.groups, "stacks": [stack_out(s) for s in rows],
-                    "max_stacks": STACKS_PER_GROUP, "source": g["source"], "unlinked": g["unlinked"]})
+                    "max_stacks": STACKS_PER_GROUP, "source": g["source"], "unlinked": g["unlinked"],
+                    "people": people(g)})
     return {"groups": out, "capacity": capacity(), "admin": who.admin, "repo_owner": REPO_OWNER,
             "can_make_repos": github.ready, "kinds": KINDS, "domain": DOMAIN,
-            "github": {"ready": github.ready, "can_link": github.can_link, "login": linked["login"] if linked else None}}
+            "github": {"ready": github.ready, "can_link": github.can_link, "login": linked["login"] if linked else None,
+                       "avatar": avatar(linked["login"]) if linked else None}}
 
 
 @app.post("/stacks", status_code=201)
@@ -722,7 +749,7 @@ async def github_callback(body: LinkIn, who: Caller = Depends(caller)):
     if not state_ok(body.state, who.email):
         raise HTTPException(400, "That link expired or was for someone else. Start again from the portal")
     try:
-        login = await github.login_for_code(body.code, LINK_CALLBACK)
+        login, picture = await github.login_for_code(body.code, LINK_CALLBACK)
     except GitHubError as e:
         raise HTTPException(502, str(e)) from None
     other = db.execute("select email from links where login = ? and email != ?", (login, who.email)).fetchone()
@@ -730,9 +757,17 @@ async def github_callback(body: LinkIn, who: Caller = Depends(caller)):
         raise HTTPException(409, f"GitHub user {login} is linked to another member. Ask a system admin")
     db.execute("insert into links values (?,?,?) on conflict(email) do update set login = excluded.login,"
                " linked_at = excluded.linked_at", (who.email, login, iso(now())))
+    save_avatar(login, picture)
     await sync_teams(force=True)
     groups = sorted(Caller(who.email).groups)
     return {"login": login, "groups": groups}
+
+
+@app.get("/github/me")
+async def github_me(who: Caller = Depends(caller)):
+    """The signed-in member's GitHub login and picture, for the portal's sidebar. Cheap: no GitHub call."""
+    row = db.execute("select login from links where email = ?", (who.email,)).fetchone()
+    return {"login": row["login"] if row else None, "avatar": avatar(row["login"]) if row else None}
 
 
 @app.delete("/github/link", status_code=204)

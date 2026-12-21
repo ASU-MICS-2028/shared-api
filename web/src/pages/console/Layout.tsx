@@ -2,7 +2,8 @@ import { createContext, useCallback, useContext, useEffect, useState } from "rea
 import { Link, NavLink, Outlet, useNavigate, useSearchParams } from "react-router-dom";
 import skyline from "../../assets/skyline.png";
 import { api, ApiError, post, type App, type Me } from "../../api";
-import { Icon, Mark, type IconName } from "../../ui";
+import { Avatar, Icon, Mark, type IconName } from "../../ui";
+import { useInfo } from "../../info";
 
 interface Console {
   me: Me;
@@ -24,6 +25,12 @@ const nav: [string, string, IconName][] = [
 
 export default function ConsoleLayout() {
   const navigate = useNavigate();
+  const { services } = useInfo();
+  const [picture, setPicture] = useState<string | null>(null);
+  useEffect(() => {
+    if (!services.compute) return;
+    api<{ avatar: string | null }>("/api/compute/github/me").then((g) => setPicture(g.avatar)).catch(() => {});
+  }, [services.compute]);
   const [me, setMe] = useState<Me | null>(null);
   const [error, setError] = useState("");
 
@@ -63,7 +70,7 @@ export default function ConsoleLayout() {
       <aside className="side">
         <Link to="/console" className="brand"><Mark /> shared toolkit</Link>
         <div className="who" title={me ? `Signed in as ${me.email}` : undefined}>
-          <span className="avatar" aria-hidden="true">{me?.email.charAt(0) ?? ""}</span>
+          <Avatar src={picture} name={me?.email ?? " "} />
           <span className="who-email"><span className="sr">Signed in as </span>{me?.email ?? "…"}</span>
         </div>
         <nav aria-label="Console">

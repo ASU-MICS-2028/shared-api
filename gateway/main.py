@@ -569,7 +569,7 @@ async def logs(app: str = "", kind: str = "", problems: bool = False, email: str
 # linked to one of their apps, so it never travels through the browser.
 
 compute_client = httpx.AsyncClient(timeout=40)
-COMPUTE_PATH = re.compile(r"groups|github/(link|sync)|stacks(/[0-9a-f]{8}(/setup|/envs/(dev|staging|production)(/(deploy|keep|stop|start))?)?)?")
+COMPUTE_PATH = re.compile(r"groups|github/(link|sync|me)|stacks(/[0-9a-f]{8}(/setup|/envs/(dev|staging|production)(/(deploy|keep|stop|start))?)?)?")
 
 
 @app.api_route("/api/compute/{path:path}", methods=["GET", "POST", "PATCH", "DELETE"])
