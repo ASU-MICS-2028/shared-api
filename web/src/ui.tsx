@@ -4,9 +4,11 @@ import {
   ArrowLeft, ArrowRight, BookOpen, ChartLine, Check, CircleAlert, CircleCheck, Clock, Code, Compass, Copy, Download,
   ExternalLink, Eye, EyeOff, FileText, Gauge, Globe, HardDrive, Hash, Inbox, KeyRound, Layers, LayoutGrid, Link2, LogOut,
   Mail, MessageSquare, Phone, PhoneOff, Plus, RotateCw, Save, Search, Send, ShieldCheck, Smartphone, Zap,
+  ScrollText, Trash2, Server, Play, Square, RefreshCw, Rocket, Timer, Users, GitBranch, Cpu, Database, TriangleAlert,
+  LoaderCircle, MemoryStick, ListFilter, Box, Brain, History, X, Pause, Wrench, Activity,
   type LucideIcon,
 } from "lucide-react";
-import { post } from "./api";
+import { post, when } from "./api";
 
 // One icon family (Lucide), stroke matched to the text beside it.
 const icons = {
@@ -15,13 +17,17 @@ const icons = {
   out: LogOut, search: Search, show: Eye, hide: EyeOff, rotate: RotateCw, save: Save, key: KeyRound, hash: Hash,
   next: ArrowRight, back: ArrowLeft, shield: ShieldCheck, clock: Clock, file: FileText, link: ExternalLink, source: Code,
   dial: Phone, hang: PhoneOff, send: Send, gauge: Gauge, quick: Zap, inbox: Inbox, globe: Globe, chain: Link2,
-  download: Download, lost: Compass,
+  download: Download, lost: Compass, logs: ScrollText, trash: Trash2, server: Server, play: Play, stop: Square,
+  refresh: RefreshCw, deploy: Rocket, timer: Timer, users: Users, branch: GitBranch, cpu: Cpu, database: Database,
+  warn: TriangleAlert, spin: LoaderCircle, memory: MemoryStick, filter: ListFilter, web: Globe, compose: Box,
+  model: Brain, history: History, close: X, pause: Pause, fix: Wrench, live: Activity,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof icons;
 
 export function Icon({ name, size = 16, label }: { name: IconName; size?: number; label?: string }) {
   const I = icons[name];
-  return <I size={size} strokeWidth={1.9} aria-hidden={label ? undefined : true} aria-label={label} role={label ? "img" : undefined} />;
+  return <I size={size} strokeWidth={1.9} className={name === "spin" ? "spin" : undefined}
+    aria-hidden={label ? undefined : true} aria-label={label} role={label ? "img" : undefined} />;
 }
 
 // The toolkit's mark: the six-armed asterisk from the original site, drawn so it renders the same everywhere.
@@ -59,9 +65,9 @@ export function Banner({ tone = "warn", title, children, action }: { tone?: Tone
   );
 }
 
-export function Bar({ value, max, tone }: { value: number; max: number; tone?: "accent" | "danger" }) {
+export function Bar({ value, max, tone }: { value: number; max: number; tone?: "accent" | "danger" | "plain" }) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0;
-  const t = tone ?? (pct >= 90 ? "danger" : undefined);
+  const t = tone === "plain" ? undefined : tone ?? (pct >= 90 ? "danger" : undefined);
   return (
     <div className="bar" role="meter" aria-valuemin={0} aria-valuemax={max} aria-valuenow={value}>
       <div className={`bar-fill ${t ? "bar-" + t : ""}`} style={{ width: `${pct}%` }} />
@@ -119,39 +125,131 @@ export function PageHead({ title, sub, crumb, actions }: { title: ReactNode; sub
 }
 
 // ---------- toast and copy ----------
-const ToastContext = createContext<(text: string) => void>(() => {});
+type ToastFn = (text: string, tone?: "ok" | "err") => void;
+const ToastContext = createContext<ToastFn>(() => {});
 export const useToast = () => useContext(ToastContext);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [text, setText] = useState("");
+  const [toast, setToast] = useState<{ text: string; tone: "ok" | "err" }>({ text: "", tone: "ok" });
   const timer = useRef<number>();
-  const show = (t: string) => {
-    setText(t);
+  const show: ToastFn = (text, tone = "ok") => {
+    setToast({ text, tone });
     clearTimeout(timer.current);
-    timer.current = window.setTimeout(() => setText(""), 2000);
+    timer.current = window.setTimeout(() => setToast((t) => ({ ...t, text: "" })), tone === "err" ? 5000 : 2200);
   };
   return (
     <ToastContext.Provider value={show}>
       {children}
-      <div className={`toast ${text ? "show" : ""}`} role="status" aria-live="polite"><Icon name="check" />{text}</div>
+      <div className={`toast toast-${toast.tone} ${toast.text ? "show" : ""}`} role={toast.tone === "err" ? "alert" : "status"} aria-live="polite">
+        <Icon name={toast.tone === "err" ? "alert" : "check"} />{toast.text}
+      </div>
     </ToastContext.Provider>
   );
 }
 
+// A button that runs something slow: it shows progress, keeps its width and can't be pressed twice.
+// Errors go to a red toast with the server's own words.
+export function Action({ run, children, busy: busyText, icon, kind = "secondary", done, disabled, title, ask }: {
+  run: () => Promise<unknown>; children: ReactNode; busy: string; icon?: IconName; kind?: "primary" | "secondary" | "danger" | "dark";
+  done?: string; disabled?: boolean; title?: string; ask?: () => Promise<boolean>;
+}) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  const click = async () => {
+    if (ask && !(await ask())) return;
+    if (ref.current) ref.current.style.minWidth = `${ref.current.offsetWidth}px`;
+    setBusy(true);
+    try {
+      await run();
+      if (done) toast(done);
+    } catch (e) {
+      toast((e as Error).message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <button ref={ref} type="button" className={`btn btn-${kind}`} onClick={click} disabled={busy || disabled} aria-busy={busy} title={title}>
+      <Icon name={busy ? "spin" : icon ?? "check"} />{busy ? busyText : children}
+    </button>
+  );
+}
+
+// Asks before something that can't be undone. With `type`, the person types that word first.
+interface ConfirmOpts { title: string; body?: ReactNode; confirm: string; type?: string; icon?: IconName }
+const ConfirmContext = createContext<(o: ConfirmOpts) => Promise<boolean>>(async () => false);
+export const useConfirm = () => useContext(ConfirmContext);
+
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const resolve = useRef<(v: boolean) => void>(() => {});
+  const [opts, setOpts] = useState<ConfirmOpts | null>(null);
+  const [typed, setTyped] = useState("");
+  const ask = (o: ConfirmOpts) => new Promise<boolean>((res) => {
+    resolve.current = res;
+    setTyped("");
+    setOpts(o);
+    requestAnimationFrame(() => dialog.current?.showModal());
+  });
+  const close = (v: boolean) => {
+    dialog.current?.close();
+    resolve.current(v);
+  };
+  const ready = !opts?.type || typed.trim() === opts.type;
+  return (
+    <ConfirmContext.Provider value={ask}>
+      {children}
+      <dialog ref={dialog} className="dialog" onCancel={(e) => { e.preventDefault(); close(false); }}
+        onClick={(e) => { if (e.target === dialog.current) close(false); }} aria-labelledby="dialog-title">
+        {opts && (
+          <form method="dialog" className="dialog-body" onSubmit={(e) => { e.preventDefault(); if (ready) close(true); }}>
+            <span className="dialog-icon"><Icon name={opts.icon ?? "trash"} size={20} /></span>
+            <h2 id="dialog-title">{opts.title}</h2>
+            {opts.body && <div className="muted">{opts.body}</div>}
+            {opts.type && (
+              <Field label={`Type ${opts.type} to confirm`}>
+                <input className="mono" autoComplete="off" spellCheck={false} value={typed} autoFocus onChange={(e) => setTyped(e.target.value)} />
+              </Field>
+            )}
+            <div className="row dialog-actions">
+              <button type="button" className="btn btn-secondary" onClick={() => close(false)} autoFocus={!opts.type}>Keep it</button>
+              <button type="submit" className="btn btn-danger-solid" disabled={!ready}><Icon name={opts.icon ?? "trash"} />{opts.confirm}</button>
+            </div>
+          </form>
+        )}
+      </dialog>
+    </ConfirmContext.Provider>
+  );
+}
+
+// "3 min ago" that stays true while the page is open.
+export function Ago({ at }: { at: string }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 30_000); return () => clearInterval(t); }, []);
+  return <time dateTime={at} title={new Date(at.includes("+") || at.endsWith("Z") ? at : at + "Z").toLocaleString("en-GB")}>{when(at)}</time>;
+}
+
 export function CopyButton({ text, label, children, iconOnly }: { text: string | (() => Promise<string>); label: string; children?: ReactNode; iconOnly?: boolean }) {
   const toast = useToast();
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number>();
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(typeof text === "string" ? text : await text());
       toast(`${label} copied`);
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setCopied(false), 1600);
     } catch {
-      toast("Couldn't copy. Select the text and copy it instead");
+      toast("Couldn't copy. Select the text and copy it instead", "err");
     }
   };
+  const icon = <span className={`swap ${copied ? "swapped" : ""}`}><Icon name="copy" /><Icon name="check" /></span>;
   if (iconOnly) {
-    return <button type="button" className="btn btn-secondary btn-icon" onClick={copy} aria-label={`Copy ${label.toLowerCase()}`} title={`Copy ${label.toLowerCase()}`}><Icon name="copy" /></button>;
+    return <button type="button" className="btn btn-secondary btn-icon" onClick={copy} aria-label={`Copy ${label.toLowerCase()}`} title={`Copy ${label.toLowerCase()}`}>{icon}</button>;
   }
-  return <button type="button" className="btn btn-secondary" onClick={copy}><Icon name="copy" />{children ?? "Copy"}</button>;
+  return <button type="button" className="btn btn-secondary" onClick={copy}>{icon}{copied ? "Copied" : children ?? "Copy"}</button>;
 }
 
 // ---------- USSD simulator ----------

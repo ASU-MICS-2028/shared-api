@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Link, NavLink, useParams } from "react-router-dom";
-import { agentPrompt, api, bytes, patch, post, when, type Activity, type App, type Format } from "../../api";
+import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
+import { agentPrompt, api, bytes, del, patch, post, when, type Activity, type App, type Format } from "../../api";
 import { useInfo } from "../../info";
-import { Banner, Bar, Card, Chip, CopyButton, Field, Icon, PageHead, Simulator, Stat, Toggle, useToast, type IconName } from "../../ui";
+import { Action, Banner, Bar, ButtonLink, Card, Chip, CopyButton, Field, Icon, PageHead, Simulator, Stat, Toggle, useConfirm, useToast, type IconName } from "../../ui";
 import { useConsole } from "./Layout";
 import { formats } from "./NewApp";
 import { appStatus } from "./shared";
@@ -27,7 +27,8 @@ export default function AppDetail() {
       <PageHead crumb={<><Link to="/console/apps">Apps</Link><Icon name="next" size={12} />{app.name}</>}
         title={<span className="row">{app.name} {appStatus(app)}</span>}
         sub={<span className="mono">{app.id}</span>}
-        actions={<CopyButton text={agentPrompt} label="Agent prompt">Agent prompt</CopyButton>} />
+        actions={<><ButtonLink to={`/console/logs?app=${app.id}`} icon="logs">Logs</ButtonLink>
+          <CopyButton text={agentPrompt} label="Agent prompt">Agent prompt</CopyButton></>} />
       <nav className="tabs" aria-label="App sections">
         {TABS.map(([t, label, icon]) => (
           <NavLink key={t} end to={`/console/apps/${app.id}${t ? "/" + t : ""}`} className={() => `tab ${tab === t ? "on" : ""}`}>
@@ -65,19 +66,33 @@ function useSaver(save: Save) {
 const Err = ({ error }: { error: string }) => (error ? <p className="error" role="alert"><Icon name="alert" />{error}</p> : null);
 
 function Overview({ app, save, activity }: { app: App; save: Save; activity: Activity | null }) {
-  const { replaceApp } = useConsole();
+  const { me, replaceApp, removeApp } = useConsole();
   const { limits } = useInfo();
   const toast = useToast();
+  const confirm = useConfirm();
+  const navigate = useNavigate();
   const { run, error } = useSaver(save);
   const [shown, setShown] = useState(false);
   const [name, setName] = useState(app.name);
   const u = activity?.usage;
 
+  const askRotate = () => confirm({ title: `Replace the secret for ${app.name}?`, icon: "rotate", confirm: "Rotate secret",
+    body: "The old secret stops working at once. Put the new one in your backend straight after." });
   const rotate = async () => {
-    if (!confirm(`Replace the secret for ${app.name}? The old one stops working at once.`)) return;
     replaceApp(await post<App>(`/api/apps/${app.id}/secret`));
     setShown(true);
     toast("New secret ready. Put it in your backend");
+  };
+
+  const askRemove = () => confirm({
+    title: `Delete ${app.name}?`, confirm: "Delete app", type: app.name,
+    body: <>Its {app.option !== null ? `menu number ${app.option}, ` : ""}keys, stored files and history go for good. Calls with its secret answer 404.</>,
+  });
+  const remove = async () => {
+    await del(`/api/apps/${app.id}`);
+    removeApp(app.id);
+    toast(`${app.name} deleted`);
+    navigate("/console/apps");
   };
 
   const services: ["sms" | "storage" | "email", string, IconName][] = [["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"]];
@@ -98,7 +113,7 @@ function Overview({ app, save, activity }: { app: App; save: Save; activity: Act
             </div>
           </Field>
           <div className="row">
-            <button type="button" className="btn btn-danger" onClick={rotate}><Icon name="rotate" />Rotate secret</button>
+            <Action kind="danger" icon="rotate" busy="Rotating…" ask={askRotate} run={rotate}>Rotate secret</Action>
           </div>
           <p className="muted small note"><Icon name="shield" size={14} />Server-side only. Rotating stops the old one at once.</p>
         </Card>
@@ -133,6 +148,11 @@ function Overview({ app, save, activity }: { app: App; save: Save; activity: Act
         <Stat icon="email" label="Emails today" value={u?.emails_today ?? "–"} of={limits.email_daily}><Bar value={u?.emails_today ?? 0} max={limits.email_daily} /></Stat>
         <Stat icon="storage" label="Stored" value={bytes(u?.storage_bytes ?? 0)} of={bytes(limits.storage_bytes)}><Bar value={u?.storage_bytes ?? 0} max={limits.storage_bytes} /></Stat>
       </div>
+      <Card className="danger-zone row-between">
+        <span className="row"><span className="icon-tile"><Icon name="trash" /></span>
+          <span><strong>Delete this app</strong><br /><span className="muted small">Frees its menu number and one of your {me.max_apps} app slots.</span></span></span>
+        <Action kind="danger" icon="trash" busy="Deleting…" ask={askRemove} run={remove}>Delete app</Action>
+      </Card>
     </div>
   );
 }
