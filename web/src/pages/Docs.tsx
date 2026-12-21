@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { agentPrompt, bytes } from "../api";
 import { useInfo } from "../info";
@@ -37,12 +37,26 @@ function DocsContent({ inConsole = false }: { inConsole?: boolean }) {
   const { limits, service_code } = useInfo();
   const { hash } = useLocation();
   useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [hash]);
+  // marks the section being read in the contents on the right
+  const [current, setCurrent] = useState(sections[0][0]);
+  useEffect(() => {
+    const seen = new Map<string, boolean>();
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((e) => seen.set(e.target.id, e.isIntersecting));
+      const first = sections.find(([id]) => seen.get(id));
+      if (first) setCurrent(first[0]);
+    }, { rootMargin: "-10% 0px -60% 0px" });
+    sections.forEach(([id]) => { const el = document.getElementById(id); if (el) io.observe(el); });
+    return () => io.disconnect();
+  }, []);
   const storage = bytes(limits.storage_bytes), file = bytes(limits.file_bytes);
 
   return (
       <div className={inConsole ? "docs docs-in-console" : "docs"}>
         <nav className="docs-nav" aria-label="Docs">
-          {sections.map(([id, label, icon]) => <a key={id} href={`#${id}`}><Icon name={icon} />{label}</a>)}
+          {sections.map(([id, label, icon]) => (
+            <a key={id} href={`#${id}`} aria-current={current === id ? "location" : undefined}><Icon name={icon} />{label}</a>
+          ))}
         </nav>
 
         <article className="docs-body">

@@ -24,6 +24,7 @@ Phone ─▶ Nalo ─▶ POST /ussd/nalo/<token> ─▶ root menu (apps with a n
 - There is no admin page. Members switch things on for their own apps, up to 5 apps each, and the daily limits below apply to each app. To shut someone out, take them off `CLASS_MEMBERS` and restart: their sign-in and all their apps stop working.
 - The portal only accepts public `https` URLs, so the gateway can't be pointed at internal addresses on the server.
 - Every USSD callback and every call an app's backend makes (SMS, email, storage) goes in a request log, kept 14 days, with the status, the time it took and what went wrong in plain words. Members see their own on the Logs page. Calls with a wrong secret aren't logged, so the log only ever shows an app's real owner.
+- Emails the kit sends live in `gateway/emails.py`: one shared layout (works in email clients, light and dark, with a plain-text part) and a function per message. Preview them all with `python -m gateway.emails /tmp/emails`. Sign-in codes use it now; the lease, stopped, build-failed and GitHub-linked messages are ready for compute to send.
 - Members can delete an app. Its menu number, stored files (from R2 too) and history go with it.
 
 ### Compute
