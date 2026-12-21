@@ -70,6 +70,18 @@ async def create_environment(u: str, body: dict):
     return {"uuid": uid()}
 
 
+@app.get("/api/v1/github-apps")
+async def github_apps():
+    return [{"uuid": "ghapp1", "name": "asu-mics-2028-server", "organization": "ASU-MICS-2028"}]
+
+
+@app.post("/api/v1/applications/private-github-app", status_code=201)
+async def create_github_app(body: dict):
+    if body.get("github_app_uuid") != "ghapp1":
+        raise HTTPException(404, "Github App not found.")
+    return await create_app(body)
+
+
 @app.post("/api/v1/applications/public", status_code=201)
 async def create_app(body: dict):
     for f in ("project_uuid", "server_uuid", "git_repository", "git_branch", "build_pack"):

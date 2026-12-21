@@ -1,7 +1,8 @@
-import { Link } from "react-router-dom";
+import { useEffect } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { type Capacity, type Group, type Stack } from "../../api";
 import { useInfo } from "../../info";
-import { Bar, Banner, Card, Chip, Icon, PageHead } from "../../ui";
+import { Bar, Banner, Card, Chip, Icon, PageHead, useToast } from "../../ui";
 import { ENV_LABEL, EnvStatus, KINDS, useGroups } from "./compute";
 
 export function CapacityCard({ c }: { c: Capacity }) {
@@ -50,9 +51,14 @@ function GroupSection({ g }: { g: Group }) {
             <span className="sr">{g.members.length} members: {g.members.join(", ")}</span>
           </span>
           {!g.mine && <Chip icon="shield">Admin view</Chip>}
+          {g.source === "github" && <Chip icon="source">GitHub team</Chip>}
         </span>
         <span className="muted small">{g.stacks.length} of {g.max_stacks} stacks</span>
       </div>
+      {g.unlinked.length > 0 && (
+        <p className="muted small note"><Icon name="users" size={14} />
+          Not linked yet: {g.unlinked.join(", ")}. They join once they link GitHub in the kit.</p>
+      )}
       <div className="grid3">
         {g.stacks.map((s) => <StackCard key={s.id} s={s} />)}
         {left > 0 && (
@@ -66,9 +72,29 @@ function GroupSection({ g }: { g: Group }) {
   );
 }
 
+function LinkGitHub({ login }: { login: string | null }) {
+  if (login) {
+    return <p className="muted small note"><Icon name="source" size={14} /><span>Linked to GitHub as <strong>{login}</strong>. Your groups follow your teams.</span></p>;
+  }
+  return (
+    <Banner tone="info" icon="source" title="Link GitHub to see your group"
+      action={<a className="btn btn-primary" href="/api/github/link"><Icon name="source" />Link GitHub</a>}>
+      Groups come from the class's GitHub teams. GitHub tells us your username once; we keep nothing else.
+    </Banner>
+  );
+}
+
 export default function Stacks() {
   const { services } = useInfo();
   const { groups, error } = useGroups();
+  const [params, setParams] = useSearchParams();
+  const toast = useToast();
+  useEffect(() => {
+    const linked = params.get("linked"), failed = params.get("link_error");
+    if (linked) toast(`Linked to GitHub as ${linked}`);
+    if (failed) toast(failed, "err");
+    if (linked || failed) setParams({}, { replace: true });
+  }, [params, setParams, toast]);
 
   if (!services.compute || error?.status === 503) {
     return (
@@ -88,12 +114,15 @@ export default function Stacks() {
       {error && <Banner tone="err" title="Couldn't load your stacks">{error.message}</Banner>}
       {!groups ? <p className="muted">Loading…</p> : (
         <>
+          {groups.github.can_link && <LinkGitHub login={groups.github.login} />}
           <div className="grid2"><CapacityCard c={groups.capacity} /></div>
           {groups.groups.length === 0 ? (
             <Card className="empty">
               <span className="icon-tile"><Icon name="users" size={26} /></span>
               <h2>You aren't in a group yet</h2>
-              <p className="muted">Stacks belong to groups. Ask a system admin to add you to yours.</p>
+              <p className="muted">{groups.github.can_link && !groups.github.login
+                ? "Stacks belong to groups, which come from GitHub teams. Link GitHub above to find yours."
+                : "Stacks belong to groups. Ask a system admin to add you to your team on GitHub."}</p>
             </Card>
           ) : groups.groups.map((g) => <GroupSection key={g.prefix} g={g} />)}
         </>

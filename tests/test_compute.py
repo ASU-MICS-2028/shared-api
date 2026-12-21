@@ -72,7 +72,8 @@ def test_setup_runs_six_steps_and_builds_dev():
     assert project["name"] == "nlp-group-3" and project["environments"] == ["production", "dev", "staging"]
     apps = {a["environment_name"]: a for a in fake_coolify.state["apps"].values()}
     assert apps["production"]["git_branch"] == "main" and apps["dev"]["limits_memory"] == "512m"
-    assert apps["dev"]["git_repository"] == "https://github.com/ASU-MICS-2028/nlp-group-3-ayamra"
+    assert apps["dev"]["git_repository"] == "ASU-MICS-2028/nlp-group-3-ayamra"  # through Coolify's GitHub App
+    assert apps["dev"]["github_app_uuid"] == "ghapp1"
     assert apps["dev"]["domains"] == "https://nlp3-ayamra-dev.asumics.online" and not apps["dev"]["autogenerate_domain"]
     envs = apps["dev"]["envs"]
     assert envs["TOOLKIT_APP_ID"] == "a1b2c3d4" and envs["DATABASE_URL"].startswith("postgres://")
@@ -87,15 +88,15 @@ def test_setup_is_safe_to_run_again_and_reuses_the_group_project():
 
 
 def test_a_failed_step_says_why_and_reruns_from_there(monkeypatch):
-    real = compute.coolify.create_public_app
+    real = compute.coolify.create_github_app
 
     async def refuse(**kw):
         raise compute.CoolifyError(422, "Coolify said 422: The server_uuid field is required.")
-    monkeypatch.setattr(compute.coolify, "create_public_app", refuse)
+    monkeypatch.setattr(compute.coolify, "create_github_app", refuse)
     s = make()
     assert [st["state"] for st in s["steps"]] == ["done", "done", "done", "failed", "waiting", "waiting"]
     assert "server_uuid" in s["steps"][3]["message"]
-    monkeypatch.setattr(compute.coolify, "create_public_app", real)
+    monkeypatch.setattr(compute.coolify, "create_github_app", real)
     c.post(f"/stacks/{s['id']}/setup", headers=AMA)
     s = c.get(f"/stacks/{s['id']}", headers=AMA).json()
     assert [st["state"] for st in s["steps"]] == ["done"] * 6
@@ -186,3 +187,148 @@ def test_deleting_a_stack_removes_its_apps_and_databases():
     assert c.delete(f"/stacks/{s['id']}", headers=AMA).status_code == 204
     assert not fake_coolify.state["apps"] and not fake_coolify.state["databases"]
     assert c.get(f"/stacks/{s['id']}", headers=AMA).status_code == 404
+
+
+# ---------- GitHub teams, linking and repos, against a stand-in GitHub ----------
+
+import json as _json  # noqa: E402
+
+import jwt as _jwt  # noqa: E402
+from cryptography.hazmat.primitives import serialization  # noqa: E402
+from cryptography.hazmat.primitives.asymmetric import rsa  # noqa: E402
+
+from compute.github import GitHub  # noqa: E402
+
+_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+PEM = _key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                         serialization.NoEncryption()).decode()
+
+
+class FakeGitHub:
+    def __init__(self):
+        self.teams = {"nlp-group-3": ["AmaCodes", "kofi-k", "yaw"], "cloud-builders": ["yaw"]}
+        self.repos: dict[str, dict] = {}
+        self.users = {"code-ama": "AmaCodes", "code-yaw": "yaw"}
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        path, auth = req.url.path, req.headers.get("authorization", "")
+        if req.url.host == "github.com":
+            code = dict(x.split("=") for x in req.content.decode().split("&"))["code"]
+            return httpx.Response(200, json={"access_token": f"user-{code}"} if code in self.users
+                                  else {"error_description": "The code passed is incorrect or expired."})
+        if path == "/user":
+            return httpx.Response(200, json={"login": self.users[auth.split("user-")[1]]})
+        if path == "/orgs/ASU-MICS-2028/installation":
+            claims = _jwt.decode(auth.split()[1], _key.public_key(), algorithms=["RS256"])
+            assert claims["iss"] == "123"
+            return httpx.Response(200, json={"id": 9})
+        if path == "/app/installations/9/access_tokens":
+            return httpx.Response(201, json={"token": "inst"})
+        assert auth == "Bearer inst", path
+        if path == "/orgs/ASU-MICS-2028/teams":
+            return httpx.Response(200, json=[{"slug": s, "name": s.title()} for s in self.teams])
+        if path.endswith("/members"):
+            return httpx.Response(200, json=[{"login": x} for x in self.teams[path.split("/")[4]]])
+        if req.method == "POST" and path == "/orgs/ASU-MICS-2028/repos":
+            body = _json.loads(req.content)
+            self.repos[body["name"]] = {"private": body["private"], "branches": {"main"}, "teams": {}}
+            return httpx.Response(201, json={})
+        parts = path.split("/")
+        if path.startswith("/repos/ASU-MICS-2028/"):
+            repo = self.repos.get(parts[3])
+            if repo is None:
+                return httpx.Response(404, json={"message": "Not Found"})
+            if path.endswith("/git/ref/heads/main"):
+                return httpx.Response(200, json={"object": {"sha": "abc"}})
+            if path.endswith("/git/refs"):
+                b = _json.loads(req.content)["ref"].split("/")[-1]
+                if b in repo["branches"]:
+                    return httpx.Response(422, json={"message": "Reference already exists"})
+                repo["branches"].add(b)
+                return httpx.Response(201, json={})
+            return httpx.Response(200, json={})
+        if req.method == "PUT" and "/teams/" in path and "/repos/" in path:
+            self.repos[parts[-1]]["teams"][parts[4]] = _json.loads(req.content)["permission"]
+            return httpx.Response(204)
+        return httpx.Response(404, json={"message": f"fake has no {req.method} {path}"})
+
+
+@pytest.fixture
+def gh(monkeypatch):
+    fake = FakeGitHub()
+    g = GitHub("123", "cid", "csecret", PEM.replace("\n", "\\n"), "ASU-MICS-2028", transport=httpx.MockTransport(fake))
+    monkeypatch.setattr(compute, "github", g)
+    monkeypatch.setattr(compute, "_synced_at", 0.0)
+    for t in ("links", "teams"):
+        compute.db.execute(f"delete from {t}")  # noqa: S608
+    return fake
+
+
+def link(who, code):
+    url = c.get("/github/link", headers=who).json()["url"]
+    state = url.split("state=")[1].split("&")[0]
+    return c.post("/github/callback", headers=who, json={"code": code, "state": state})
+
+
+def test_short_codes_are_short_and_unique():
+    seen: set[str] = set()
+    out = []
+    for slug in ["nlp-group-3", "se-company-a", "cloud-builders", "nlp-group-3x", "ml"]:
+        code = compute.short_code(slug, seen)
+        seen.add(code)
+        out.append(code)
+    assert out == ["nlp3", "sea", "cb", "nlp3x", "ml"]
+    assert compute.short_code("cloud-builders", {"cb"}) == "cb2"
+
+
+def test_teams_become_groups_once_members_link_github(gh):
+    g = c.get("/groups", headers=AMA).json()
+    assert g["github"] == {"ready": True, "can_link": True, "login": None}
+    assert [x["prefix"] for x in g["groups"]] == ["nlp-group-3"]  # from CLASS_GROUPS only
+    r = link(AMA, "code-ama")
+    assert r.status_code == 200 and r.json() == {"login": "amacodes", "groups": ["nlp-group-3"]}
+    g = c.get("/groups", headers=AMA).json()
+    nlp = next(x for x in g["groups"] if x["prefix"] == "nlp-group-3")
+    assert nlp["source"] == "github" and nlp["code"] == "nlp3" and nlp["unlinked"] == ["kofi-k", "yaw"]
+    assert g["github"]["login"] == "amacodes"
+    # yaw links and lands in both of his teams
+    assert link(YAW, "code-yaw").json()["groups"] == ["cloud-builders", "nlp-group-3", "se-company-a"]
+
+
+def test_linking_checks_the_state_and_one_login_per_member(gh):
+    url = c.get("/github/link", headers=AMA).json()["url"]
+    assert "redirect_uri=http" in url and "client_id=cid" in url
+    state = url.split("state=")[1].split("&")[0]
+    assert c.post("/github/callback", headers=YAW, json={"code": "code-ama", "state": state}).status_code == 400
+    assert c.post("/github/callback", headers=AMA, json={"code": "bad", "state": state}).status_code == 502
+    assert link(AMA, "code-ama").status_code == 200
+    r = link(as_("other@school.example"), "code-ama")
+    assert r.status_code == 409 and "another member" in r.json()["detail"]
+
+
+def test_a_team_stack_gets_a_new_private_repo_built_through_coolifys_github_app(gh):
+    link(AMA, "code-ama")
+    r = c.post("/stacks", headers=AMA, json={"group": "nlp-group-3", "name": "ayamra", "repo": ""})
+    assert r.status_code == 201, r.text
+    s = c.get(f"/stacks/{r.json()['id']}", headers=AMA).json()
+    assert [st["state"] for st in s["steps"]] == ["done"] * 6, s["steps"]
+    assert s["repo"] == "ASU-MICS-2028/nlp-group-3-ayamra"
+    repo = gh.repos["nlp-group-3-ayamra"]
+    assert repo["private"] and repo["branches"] == {"main", "dev", "staging"} and repo["teams"] == {"nlp-group-3": "push"}
+    apps = list(fake_coolify.state["apps"].values())
+    assert {a["github_app_uuid"] for a in apps} == {"ghapp1"} and apps[0]["git_repository"] == "ASU-MICS-2028/nlp-group-3-ayamra"
+    assert apps[0]["build_pack"] == "railpack"
+    # running setup again changes nothing on GitHub
+    compute.db.execute("delete from steps where stack_id = ? and n = 3", (s["id"],))
+    c.post(f"/stacks/{s['id']}/setup", headers=AMA)
+    assert "already there" in c.get(f"/stacks/{s['id']}", headers=AMA).json()["steps"][2]["message"]
+
+
+def test_github_outage_keeps_the_last_teams(gh, monkeypatch):
+    link(AMA, "code-ama")
+    async def down():
+        raise compute.GitHubError(0, "Couldn't reach GitHub")
+    monkeypatch.setattr(compute.github, "teams", down)
+    monkeypatch.setattr(compute, "_synced_at", 0.0)
+    g = c.get("/groups", headers=AMA).json()
+    assert next(x for x in g["groups"] if x["prefix"] == "nlp-group-3")["source"] == "github"

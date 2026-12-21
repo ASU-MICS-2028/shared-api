@@ -94,6 +94,9 @@ class Coolify:
             if e.status != 404:  # already gone is fine
                 raise
 
+    async def github_apps(self) -> list[dict]:
+        return await self.call("GET", "/github-apps")
+
     # databases
     async def create_postgres(self, **fields) -> dict:
         return await self.call("POST", "/databases/postgresql", json=fields)
