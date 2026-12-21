@@ -49,9 +49,14 @@ function GroupSection({ g }: { g: Group }) {
           <span className="people row">
             {g.people.slice(0, 6).map((p) => (
               <Avatar key={p.login ?? p.email!} src={p.avatar} name={p.login ?? p.email!} size={28} faded={!p.linked}
-                title={p.linked ? `${p.login ?? p.email}` : `${p.login}, not linked yet`} />
+                tip={p.linked ? (p.login ?? p.email!) : `${p.login}, not linked yet`} />
             ))}
-            {g.people.length > 6 && <span className="people-more">+{g.people.length - 6}</span>}
+            {g.people.length > 6 && (
+              <span className="people-more tip" tabIndex={0}
+                data-tip={g.people.slice(6).map((p) => p.linked ? (p.login ?? p.email) : `${p.login} (not linked)`).join(", ")}>
+                +{g.people.length - 6}
+              </span>
+            )}
             <span className="sr">{g.members.length} linked members: {g.members.join(", ")}</span>
           </span>
           {!g.mine && <Chip icon="shield">Admin view</Chip>}
@@ -59,10 +64,6 @@ function GroupSection({ g }: { g: Group }) {
         </span>
         <span className="muted small">{g.stacks.length} of {g.max_stacks} stacks</span>
       </div>
-      {g.unlinked.length > 0 && (
-        <p className="muted small note"><Icon name="users" size={14} />
-          Not linked yet: {g.unlinked.join(", ")}. They join once they link GitHub in the kit.</p>
-      )}
       <div className="grid3">
         {g.stacks.map((s) => <StackCard key={s.id} s={s} />)}
         {left > 0 && (

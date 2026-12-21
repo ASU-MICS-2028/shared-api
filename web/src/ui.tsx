@@ -302,13 +302,15 @@ export function Simulator({ appId, caption, serviceCode }: { appId?: string; cap
 
 
 // A GitHub picture when there is one, the first letter otherwise (or if the picture won't load).
-export function Avatar({ src, name, size = 32, faded = false, title }: {
-  src?: string | null; name: string; size?: number; faded?: boolean; title?: string;
+export function Avatar({ src, name, size = 32, faded = false, tip }: {
+  src?: string | null; name: string; size?: number; faded?: boolean; tip?: string;
 }) {
   const [broken, setBroken] = useState(false);
   const style = { width: size, height: size };
+  // with a tip it can be focused, so keyboard users get the same label as a hover
+  const a11y = tip ? { tabIndex: 0, role: "img", "aria-label": tip, "data-tip": tip } : { "aria-hidden": true };
   return (
-    <span className={`avatar ${faded ? "avatar-faded" : ""}`} style={style} title={title} aria-hidden={title ? undefined : true}>
+    <span className={`avatar ${faded ? "avatar-faded" : ""} ${tip ? "tip" : ""}`} style={style} {...a11y}>
       {src && !broken
         ? <img src={src} alt="" width={size} height={size} loading="lazy" referrerPolicy="no-referrer" onError={() => setBroken(true)} />
         : name.charAt(0)}
