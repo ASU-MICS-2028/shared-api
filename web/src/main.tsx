@@ -6,7 +6,7 @@ import { ConfirmProvider, ToastProvider } from "./ui";
 import { fallbackInfo as fallback, InfoContext } from "./info";
 import Landing from "./pages/Landing";
 import SignIn from "./pages/SignIn";
-import Docs from "./pages/Docs";
+import Docs, { ConsoleDocs } from "./pages/Docs";
 import ConsoleLayout from "./pages/console/Layout";
 import Home from "./pages/console/Home";
 import Apps from "./pages/console/Apps";
@@ -48,6 +48,7 @@ function App() {
               <Route path="apps/:id/:tab" element={<AppDetail />} />
               <Route path="usage" element={<UsagePage />} />
               <Route path="logs" element={<LogsPage />} />
+              <Route path="docs" element={<ConsoleDocs />} />
               <Route path="stacks" element={<Stacks />} />
               <Route path="stacks/new" element={<NewStack />} />
               <Route path="stacks/:id" element={<StackDetail />} />
