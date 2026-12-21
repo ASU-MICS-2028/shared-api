@@ -569,7 +569,7 @@ async def logs(app: str = "", kind: str = "", problems: bool = False, email: str
 # linked to one of their apps, so it never travels through the browser.
 
 compute_client = httpx.AsyncClient(timeout=40)
-COMPUTE_PATH = re.compile(r"groups|stacks(/[0-9a-f]{8}(/setup|/envs/(dev|staging|production)(/(deploy|keep|stop|start))?)?)?")
+COMPUTE_PATH = re.compile(r"groups|github/(link|sync)|stacks(/[0-9a-f]{8}(/setup|/envs/(dev|staging|production)(/(deploy|keep|stop|start))?)?)?")
 
 
 @app.api_route("/api/compute/{path:path}", methods=["GET", "POST", "PATCH", "DELETE"])
@@ -598,6 +598,36 @@ async def compute(path: str, request: Request, email: str = Depends(member)):
         return JSONResponse(r.json(), r.status_code)
     except ValueError:
         return JSONResponse({"detail": "The compute service gave an answer we couldn't read"}, 502)
+
+
+async def ask_compute(method: str, path: str, email: str, body: dict | None = None) -> httpx.Response:
+    if not COMPUTE_URL or not COMPUTE_KEY:
+        raise HTTPException(503, "Compute isn't switched on yet")
+    try:
+        return await compute_client.request(method, f"{COMPUTE_URL.rstrip('/')}/{path}", json=body,
+                                            headers={"Authorization": f"Bearer {COMPUTE_KEY}", "X-Member": email})
+    except httpx.HTTPError:
+        raise HTTPException(502, "Couldn't reach the compute service") from None
+
+
+@app.get("/api/github/link")
+async def github_link(email: str = Depends(member)):
+    """Sends the member to GitHub to say which account is theirs. Their group comes from their team."""
+    r = await ask_compute("GET", "github/link", email)
+    if r.status_code != 200:
+        return RedirectResponse(f"/console/stacks?{urlencode({'link_error': r.json().get('detail', 'Linking failed')})}", 303)
+    return RedirectResponse(r.json()["url"], 303)
+
+
+@app.get("/api/github/callback")
+async def github_callback(code: str = "", state: str = "", error: str = "", email: str = Depends(member)):
+    if error or not code:
+        return RedirectResponse(f"/console/stacks?{urlencode({'link_error': 'GitHub sign-in was cancelled'})}", 303)
+    r = await ask_compute("POST", "github/callback", email, {"code": code[:100], "state": state[:100]})
+    data = r.json() if r.content else {}
+    if r.status_code != 200:
+        return RedirectResponse(f"/console/stacks?{urlencode({'link_error': data.get('detail', 'Linking failed')})}", 303)
+    return RedirectResponse(f"/console/stacks?{urlencode({'linked': data['login']})}", 303)
 
 
 # ---------- usage, for the portal ----------

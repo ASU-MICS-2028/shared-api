@@ -518,3 +518,29 @@ def test_compute_is_passed_through_with_the_member_and_their_app_secret(monkeypa
     assert me.delete("/api/compute/stacks/a1b2c3d4").status_code == 204
     assert me.get("/api/compute/admin/secrets").status_code == 404
     assert me.get("/api/info").json()["services"]["compute"]
+
+
+def test_github_linking_goes_through_compute(monkeypatch):
+    calls = []
+
+    def fake_compute(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path, request.headers["x-member"]))
+        if request.url.path == "/github/link":
+            return httpx.Response(200, json={"url": "https://github.com/login/oauth/authorize?state=s"})
+        body = json.loads(request.content)
+        if body["code"] == "good":
+            return httpx.Response(200, json={"login": "amacodes", "groups": ["nlp-group-3"]})
+        return httpx.Response(400, json={"detail": "That link expired"})
+    monkeypatch.setattr(main, "COMPUTE_URL", "http://compute")
+    monkeypatch.setattr(main, "COMPUTE_KEY", "kit")
+    monkeypatch.setattr(main, "compute_client", httpx.AsyncClient(transport=httpx.MockTransport(fake_compute)))
+    r = me.get("/api/github/link", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("https://github.com/login/oauth/authorize")
+    r = me.get("/api/github/callback", params={"code": "good", "state": "s"}, follow_redirects=False)
+    assert r.headers["location"] == "/console/stacks?linked=amacodes"
+    r = me.get("/api/github/callback", params={"code": "bad", "state": "s"}, follow_redirects=False)
+    assert r.headers["location"] == "/console/stacks?link_error=That+link+expired"
+    r = me.get("/api/github/callback", params={"error": "access_denied"}, follow_redirects=False)
+    assert "cancelled" in r.headers["location"]
+    assert c.get("/api/github/link", follow_redirects=False).status_code == 401
+    assert {x[2] for x in calls} == {AMA}

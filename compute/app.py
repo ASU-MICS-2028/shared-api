@@ -9,8 +9,11 @@ Setup runs in six steps that are safe to run again: a failed step is fixed, then
 """
 
 import asyncio
+import hashlib
 import hmac
+import json
 import logging
+import time
 import os
 import re
 import secrets
@@ -22,6 +25,7 @@ from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from compute.coolify import Coolify, CoolifyError
+from compute.github import GitHub, GitHubError
 
 log = logging.getLogger("compute")
 
@@ -42,7 +46,7 @@ coolify = Coolify(os.environ.get("COOLIFY_URL", "http://localhost:8100"), os.env
 
 # kind: default memory, most a member may set without an admin, Coolify build pack, port
 KINDS = {
-    "web": {"memory": 512, "max": 1024, "build": "nixpacks", "port": "3000"},
+    "web": {"memory": 512, "max": 1024, "build": "railpack", "port": "3000"},  # Coolify's default now; nixpacks is deprecated
     "compose": {"memory": 512, "max": 1024, "build": "dockercompose", "port": "3000"},
     "model": {"memory": 1024, "max": 2048, "build": "dockerfile", "port": "8000"},
 }
@@ -79,7 +83,11 @@ def parse_groups(text: str) -> dict[str, dict]:
     return groups
 
 
-GROUPS = parse_groups(os.environ.get("CLASS_GROUPS", ""))
+CONFIG_GROUPS = parse_groups(os.environ.get("CLASS_GROUPS", ""))
+github = GitHub(os.environ.get("GITHUB_APP_ID", ""), os.environ.get("GITHUB_CLIENT_ID", ""),
+                os.environ.get("GITHUB_CLIENT_SECRET", ""), os.environ.get("GITHUB_PRIVATE_KEY", ""), REPO_OWNER)
+LINK_CALLBACK = f"{TOOLKIT_URL}/api/github/callback"
+TEAMS_FRESH_SECONDS = 600
 
 db = sqlite3.connect(DB_PATH, isolation_level=None, check_same_thread=False)
 db.row_factory = sqlite3.Row
@@ -91,10 +99,68 @@ create table if not exists envs(stack_id text not null, env text not null, branc
     memory_mb integer not null, app_uuid text, db_uuid text, db_url text, secret_key text not null,
     deployment_uuid text, status text not null, problem text, lease_until text, stopped_at text, deployed_at text,
     primary key (stack_id, env));
+create table if not exists links(email text primary key, login text not null unique, linked_at text not null);
+create table if not exists teams(slug text primary key, name text not null, code text not null, logins text not null,
+    synced_at text not null);
 create table if not exists steps(stack_id text not null, n integer not null, state text not null, message text,
     at text, primary key (stack_id, n));
 """)
 locks: dict[str, asyncio.Lock] = {}
+_synced_at = 0.0
+
+
+def short_code(slug: str, taken: set[str]) -> str:
+    """nlp-group-3 -> nlp3, se-company-a -> sea, cloud-builders -> cb. Unique among groups."""
+    parts = [p for p in re.split(r"[^a-z0-9]+", slug.lower()) if p]
+    if not parts:
+        parts = ["g"]
+    if len(parts) > 1 and len(parts[-1]) <= 2:
+        code = parts[0][:6] + parts[-1]
+    elif len(parts) > 1:
+        code = "".join(p[0] for p in parts)
+    else:
+        code = parts[0][:8]
+    base, n = code, 2
+    while code in taken:
+        code, n = f"{base}{n}", n + 1
+    return code
+
+
+async def sync_teams(force: bool = False) -> None:
+    """Copies the org's GitHub teams into groups, at most every 10 minutes. Keeps the last copy if GitHub fails."""
+    global _synced_at
+    if not github.ready or (not force and time.monotonic() - _synced_at < TEAMS_FRESH_SECONDS):
+        return
+    _synced_at = time.monotonic()
+    try:
+        teams = await github.teams()
+    except GitHubError as e:
+        log.warning("team sync: %s", e)
+        return
+    known = {r["slug"]: r["code"] for r in db.execute("select slug, code from teams")}
+    taken = {g["code"] for g in CONFIG_GROUPS.values()} | set(known.values())
+    for t in teams:
+        code = known.get(t["slug"]) or CONFIG_GROUPS.get(t["slug"], {}).get("code") or short_code(t["slug"], taken)
+        taken.add(code)
+        db.execute("insert into teams values (?,?,?,?,?) on conflict(slug) do update set name = excluded.name,"
+                   " logins = excluded.logins, synced_at = excluded.synced_at",
+                   (t["slug"], t["name"], code, json.dumps(t["logins"]), iso(now())))
+    gone = {r["slug"] for r in db.execute("select slug from teams")} - {t["slug"] for t in teams}
+    for slug in gone:  # a deleted team stops being a group; its stacks stay, visible to admins
+        db.execute("delete from teams where slug = ?", (slug,))
+
+
+def all_groups() -> dict[str, dict]:
+    """Groups from GitHub teams (members who linked GitHub), plus any from CLASS_GROUPS."""
+    linked = {r["login"]: r["email"] for r in db.execute("select login, email from links")}
+    groups = {k: {**g, "source": "config", "logins": [], "unlinked": []} for k, g in CONFIG_GROUPS.items()}
+    for t in db.execute("select * from teams"):
+        logins = json.loads(t["logins"])
+        g = groups.setdefault(t["slug"], {"prefix": t["slug"], "code": t["code"], "members": set(), "unlinked": []})
+        g.update(source="github", logins=logins, name=t["name"])
+        g["members"] = set(g["members"]) | {linked[x] for x in logins if x in linked}
+        g["unlinked"] = [x for x in logins if x not in linked]
+    return groups
 
 
 def now() -> datetime:
@@ -120,7 +186,7 @@ class Caller:
     def __init__(self, email: str):
         self.email = email
         self.admin = email in ADMIN_EMAILS
-        self.groups = {k for k, g in GROUPS.items() if email in g["members"]}
+        self.groups = {k for k, g in all_groups().items() if email in g["members"]}
 
     def can_see(self, grp: str) -> bool:
         return self.admin or grp in self.groups
@@ -182,7 +248,7 @@ def lease_out(e: sqlite3.Row) -> dict:
 
 
 def stack_out(s: sqlite3.Row) -> dict:
-    g = GROUPS.get(s["grp"], {"code": s["grp"]})
+    g = all_groups().get(s["grp"], {"code": s["grp"]})
     steps = {r["n"]: r for r in db.execute("select * from steps where stack_id = ?", (s["id"],))}
     return {
         "id": s["id"], "group": s["grp"], "name": s["name"], "kind": s["kind"], "repo": s["repo"],
@@ -213,7 +279,7 @@ def repo_url(repo: str) -> str:
 
 
 async def step_project(s, envs):
-    g = GROUPS.get(s["grp"], {"prefix": s["grp"]})
+    g = all_groups().get(s["grp"], {"prefix": s["grp"]})
     if s["project_uuid"] and any(p["uuid"] == s["project_uuid"] for p in await coolify.projects()):
         return "Already there"
     found = next((p for p in await coolify.projects() if p["name"] == g["prefix"]), None)
@@ -231,13 +297,31 @@ async def step_environments(s, envs):
 
 
 async def step_repository(s, envs):
-    if not s["repo"]:
-        if not GITHUB_APP_UUID:
-            raise StepFailed("Making a repo for you waits for the class GitHub App. Connect a public repo for now")
-        raise StepFailed("Making repos isn't built yet")
+    own = f"{REPO_OWNER}/{s['grp']}-{s['name']}"
+    g = all_groups().get(s["grp"])
+    team = github.ready and g is not None and g.get("source") == "github"
+    if not s["repo"] or (s["repo"] == own and team):  # ours to make, or to check again
+        if not team:
+            raise StepFailed("Making a repo needs the class GitHub App and a GitHub team. Connect an existing repo instead")
+        name = f"{s['grp']}-{s['name']}"
+        done = await github.make_repo(name, s["grp"], f"{s['name']} by {s['grp']}, deployed from the class kit")
+        db.execute("update stacks set repo = ? where id = ?", (f"{REPO_OWNER}/{name}", s["id"]))
+        return f"{REPO_OWNER}/{name}: " + (", ".join(done) if done else "already there") + f", {s['grp']} can push"
     if not parse_repo(s["repo"]):
         raise StepFailed("Use owner/name or a github.com link")
     return f"Using {repo_url(s['repo'])} with branches dev, staging and main"
+
+
+async def coolify_github_app() -> str | None:
+    """Coolify's own GitHub App for the class org, so it can build private repos there."""
+    if GITHUB_APP_UUID:
+        return GITHUB_APP_UUID
+    try:
+        apps = await coolify.github_apps()
+    except CoolifyError:
+        return None
+    match = next((a for a in apps if (a.get("organization") or "").lower() == REPO_OWNER.lower()), None)
+    return match["uuid"] if match else None
 
 
 async def step_applications(s, envs):
@@ -255,7 +339,12 @@ async def step_applications(s, envs):
         }
         if s["kind"] == "model":
             fields["limits_cpus"] = "1"
-        uuid = await coolify.create_public_app(**fields)
+        owner, name = parse_repo(s["repo"])
+        source = await coolify_github_app() if owner.lower() == REPO_OWNER.lower() else None
+        if source:  # class repos can be private: build them through Coolify's GitHub App
+            uuid = await coolify.create_github_app(**{**fields, "github_app_uuid": source, "git_repository": f"{owner}/{name}"})
+        else:
+            uuid = await coolify.create_public_app(**fields)
         db.execute("update envs set app_uuid = ? where stack_id = ? and env = ?", (uuid, s["id"], e["env"]))
         made.append(e["env"])
     return f"Made apps for {', '.join(made)}" if made else "Already there"
@@ -312,7 +401,7 @@ async def run_setup(stack_id: str) -> None:
             set_step(stack_id, n, "running")
             try:
                 message = await step(s, env_rows(stack_id))
-            except (StepFailed, CoolifyError) as e:
+            except (StepFailed, CoolifyError, GitHubError) as e:
                 set_step(stack_id, n, "failed", str(e))
                 return
             except HTTPException as e:
@@ -404,23 +493,29 @@ async def health():
 @app.get("/groups")
 async def groups(who: Caller = Depends(caller)):
     """The caller's groups with their stacks, and how full the server is."""
-    visible = sorted(GROUPS) if who.admin else sorted(who.groups)
+    await sync_teams()
+    who = Caller(who.email)  # again, now the teams are fresh
+    groups_now = all_groups()
+    visible = sorted(groups_now) if who.admin else sorted(who.groups)
+    linked = db.execute("select login from links where email = ?", (who.email,)).fetchone()
     out = []
     for grp in visible:
-        g = GROUPS[grp]
+        g = groups_now[grp]
         rows = db.execute("select * from stacks where grp = ? order by created_at", (grp,)).fetchall()
         for s in rows:
             await refresh(s["id"])
         out.append({"prefix": grp, "code": g["code"], "members": sorted(g["members"]),
                     "mine": grp in who.groups, "stacks": [stack_out(s) for s in rows],
-                    "max_stacks": STACKS_PER_GROUP})
+                    "max_stacks": STACKS_PER_GROUP, "source": g["source"], "unlinked": g["unlinked"]})
     return {"groups": out, "capacity": capacity(), "admin": who.admin, "repo_owner": REPO_OWNER,
-            "can_make_repos": bool(GITHUB_APP_UUID), "kinds": KINDS, "domain": DOMAIN}
+            "can_make_repos": github.ready, "kinds": KINDS, "domain": DOMAIN,
+            "github": {"ready": github.ready, "can_link": github.can_link, "login": linked["login"] if linked else None}}
 
 
 @app.post("/stacks", status_code=201)
 async def create_stack(body: StackIn, tasks: BackgroundTasks, who: Caller = Depends(caller)):
-    if body.group not in GROUPS or not who.can_see(body.group):
+    groups_now = all_groups()
+    if body.group not in groups_now or not who.can_see(body.group):
         raise HTTPException(404, "You aren't in that group")
     if body.kind not in KINDS:
         raise HTTPException(422, f"kind must be one of {', '.join(KINDS)}")
@@ -428,8 +523,8 @@ async def create_stack(body: StackIn, tasks: BackgroundTasks, who: Caller = Depe
         raise HTTPException(422, "Use 3 to 24 lowercase letters, digits and dashes, starting with a letter")
     if body.repo and not parse_repo(body.repo):
         raise HTTPException(422, "repo must be owner/name or a github.com link")
-    if not body.repo and not GITHUB_APP_UUID:
-        raise HTTPException(422, "Making a repo waits for the class GitHub App. Connect a public repo for now")
+    if not body.repo and (not github.ready or groups_now[body.group].get("source") != "github"):
+        raise HTTPException(422, "Making a repo needs the class GitHub App and a GitHub team. Connect an existing repo")
     count = db.execute("select count(*) from stacks where grp = ?", (body.group,)).fetchone()[0]
     if count >= STACKS_PER_GROUP and not who.admin:
         raise HTTPException(409, f"A group can have {STACKS_PER_GROUP} stacks. Delete one first")
@@ -440,7 +535,7 @@ async def create_stack(body: StackIn, tasks: BackgroundTasks, who: Caller = Depe
     if used_mb() + need > CAPACITY_MB:
         raise HTTPException(507, f"The server is full: {used_mb()} of {CAPACITY_MB} MB handed out."
                                  " New stacks open again when someone stops one")
-    code = GROUPS[body.group]["code"]
+    code = groups_now[body.group]["code"]
     sid = secrets.token_hex(4)
     known = db.execute("select project_uuid from stacks where grp = ? and project_uuid is not null",
                        (body.group,)).fetchone()
@@ -590,3 +685,64 @@ async def sweep(authorization: str = Header("")):
                     db.execute("delete from steps where stack_id = ? and n = ?", (e["stack_id"], n))
                 removed.append(name)
     return {"stopped": stopped, "removed": removed}
+
+
+# ---------- linking GitHub ----------
+# The kit sends the member to GitHub with a state that names them, signed with KIT_KEY, and
+# brings the code back here. We keep their login, never their token.
+
+def sign_state(email: str) -> str:
+    ts = str(int(time.time()))
+    mac = hmac.new(KIT_KEY.encode(), f"{email}|{ts}".encode(), hashlib.sha256).hexdigest()[:32]
+    return f"{ts}.{mac}"
+
+
+def state_ok(state: str, email: str) -> bool:
+    ts, _, mac = state.partition(".")
+    if not ts.isdigit() or time.time() - int(ts) > 600:
+        return False
+    good = hmac.new(KIT_KEY.encode(), f"{email}|{ts}".encode(), hashlib.sha256).hexdigest()[:32]
+    return hmac.compare_digest(good, mac)
+
+
+class LinkIn(BaseModel):
+    code: str = Field(max_length=100)
+    state: str = Field(max_length=100)
+
+
+@app.get("/github/link")
+async def github_link(who: Caller = Depends(caller)):
+    if not github.can_link:
+        raise HTTPException(503, "Linking GitHub isn't switched on yet")
+    return {"url": github.authorize_url(sign_state(who.email), LINK_CALLBACK)}
+
+
+@app.post("/github/callback")
+async def github_callback(body: LinkIn, who: Caller = Depends(caller)):
+    if not state_ok(body.state, who.email):
+        raise HTTPException(400, "That link expired or was for someone else. Start again from the portal")
+    try:
+        login = await github.login_for_code(body.code, LINK_CALLBACK)
+    except GitHubError as e:
+        raise HTTPException(502, str(e)) from None
+    other = db.execute("select email from links where login = ? and email != ?", (login, who.email)).fetchone()
+    if other:
+        raise HTTPException(409, f"GitHub user {login} is linked to another member. Ask a system admin")
+    db.execute("insert into links values (?,?,?) on conflict(email) do update set login = excluded.login,"
+               " linked_at = excluded.linked_at", (who.email, login, iso(now())))
+    await sync_teams(force=True)
+    groups = sorted(Caller(who.email).groups)
+    return {"login": login, "groups": groups}
+
+
+@app.delete("/github/link", status_code=204)
+async def github_unlink(who: Caller = Depends(caller)):
+    db.execute("delete from links where email = ?", (who.email,))
+
+
+@app.post("/github/sync")
+async def github_sync(who: Caller = Depends(caller)):
+    if not who.admin:
+        raise HTTPException(403, "System admins only")
+    await sync_teams(force=True)
+    return {"teams": db.execute("select count(*) from teams").fetchone()[0]}

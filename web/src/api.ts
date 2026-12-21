@@ -133,6 +133,8 @@ export interface Group {
   mine: boolean;
   stacks: Stack[];
   max_stacks: number;
+  source: "github" | "config";
+  unlinked: string[];
 }
 
 export interface Groups {
@@ -143,6 +145,7 @@ export interface Groups {
   can_make_repos: boolean;
   kinds: Record<Stack["kind"], { memory: number; max: number }>;
   domain: string;
+  github: { ready: boolean; can_link: boolean; login: string | null };
 }
 
 export class ApiError extends Error {

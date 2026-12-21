@@ -37,7 +37,8 @@ Portal ─▶ kit /api/compute/... ─▶ compute (KIT_KEY, X-Member) ─▶ Coo
 - Setup is six steps (project, environments, repository, applications, settings, first deploy). Each checks what's there before making anything, so a failed step is fixed and setup is run again.
 - Limits: 2 stacks a group, one build at a time on the server, and no new stack or deploy once running environments would pass `CAPACITY_MB`. Web and compose start at 512 MB (members can raise to 1 GB), models at 1 GB (up to 2 GB). More needs a system admin.
 - Leases: dev and staging run 7 days from the last deploy or Keep running, production 30. A lapsed production lease gets 3 more weeks. `POST /sweep` stops what's past its lease and removes apps stopped for 30 days; run it daily as a Coolify scheduled task: `curl -fsX POST -H "Authorization: Bearer $KIT_KEY" localhost:8000/sweep`.
-- Until the class GitHub App exists, groups come from `CLASS_GROUPS` and stacks connect an existing public repo; making repos is switched off.
+- Groups come from the org's GitHub teams through the class GitHub App (refreshed every 10 minutes). Each member links GitHub once from the Stacks page; compute keeps their username, never their token. A team's code for addresses is made from its name (`nlp-group-3` becomes `nlp3`) and never changes once given. `CLASS_GROUPS` still adds groups by hand, and its code wins for a team of the same name.
+- A team stack can get a new private repo, `ASU-MICS-2028/<team>-<name>`, with `main`, `dev` and `staging`, and the team gets push access. Class repos build through Coolify's own GitHub App for the org, found by its organisation.
 - `compute/fake_coolify.py` answers like Coolify, for the tests and for trying the portal locally.
 
 ## Settings
@@ -75,7 +76,8 @@ Compute (`compute/Dockerfile`, no public domain):
 | `ADMIN_EMAILS` | System admins, comma-separated. They see every group and can set memory up to 4 GB. |
 | `CAPACITY_MB` | Memory that running environments may take in all. Default 6144 of the server's 8192. |
 | `DOMAIN`, `REPO_OWNER`, `TOOLKIT_URL` | Defaults `asumics.online`, `ASU-MICS-2028`, `https://kit.asumics.online`. |
-| `COOLIFY_GITHUB_APP_UUID` | Coolify's ID for the class GitHub App, once it exists. Until then making repos stays off. |
+| `GITHUB_APP_ID`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_PRIVATE_KEY` | The class GitHub App (members: read; administration and contents: read and write). Only on compute, never on the kit. The key is the whole `.pem`. Its callback is `https://kit.asumics.online/api/github/callback`. |
+| `COOLIFY_GITHUB_APP_UUID` | Optional. Coolify's GitHub App to build class repos with; by default the one whose organisation is `REPO_OWNER`. |
 | `COMPUTE_DB` | Default `/data/compute.db`. |
 
 ## Development

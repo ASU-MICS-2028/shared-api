@@ -55,10 +55,10 @@ export function Card({ children, className = "", ...rest }: { children: ReactNod
   return <div className={`card ${className}`} {...rest}>{children}</div>;
 }
 
-export function Banner({ tone = "warn", title, children, action }: { tone?: Tone; title: string; children?: ReactNode; action?: ReactNode }) {
+export function Banner({ tone = "warn", title, children, action, icon }: { tone?: Tone; title: string; children?: ReactNode; action?: ReactNode; icon?: IconName }) {
   return (
     <div className={`banner banner-${tone}`} role={tone === "err" ? "alert" : "status"}>
-      <Icon name={tone === "ok" ? "ok" : "alert"} size={18} />
+      <Icon name={icon ?? (tone === "ok" ? "ok" : "alert")} size={18} />
       <div className="banner-text"><strong>{title}</strong>{children && <p>{children}</p>}</div>
       {action}
     </div>

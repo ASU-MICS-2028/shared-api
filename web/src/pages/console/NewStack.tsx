@@ -18,6 +18,7 @@ export default function NewStack() {
   const [kind, setKind] = useState<Stack["kind"]>("web");
   const [repo, setRepo] = useState("");
   const [repoTouched, setRepoTouched] = useState(false);
+  const [fresh, setFresh] = useState(true);
   const [database, setDatabase] = useState(false);
   const [appId, setAppId] = useState("");
   const [error, setError] = useState("");
@@ -30,6 +31,8 @@ export default function NewStack() {
   useEffect(() => { if (!repoTouched && g) setRepo(name ? `${owner}/${g.prefix}-${name}` : ""); }, [name, g, owner, repoTouched]);
 
   const nameOk = NAME.test(name);
+  const canMake = !!groups?.can_make_repos && g?.source === "github";
+  const makeRepo = canMake && fresh;
   const base = g && name ? `${g.code}-${name}` : "code-name";
   const domain = groups?.domain ?? "asumics.online";
 
@@ -38,7 +41,7 @@ export default function NewStack() {
     setError("");
     setBusy(true);
     try {
-      const s = await post<Stack>("/api/compute/stacks", { group, name, kind, repo, database, toolkit_app_id: appId || null });
+      const s = await post<Stack>("/api/compute/stacks", { group, name, kind, repo: makeRepo ? "" : repo, database, toolkit_app_id: appId || null });
       navigate(`/console/stacks/${s.id}`);
     } catch (err) {
       setError((err as Error).message);
@@ -87,13 +90,30 @@ export default function NewStack() {
 
         <Card className="stack">
           <h3 className="row"><Icon name="branch" />Repository</h3>
-          {!groups?.can_make_repos && (
-            <p className="muted small note"><Icon name="clock" size={14} />Making a repo for you comes with the class GitHub App. For now, connect a public repo with dev, staging and main branches.</p>
+          {canMake && (
+            <div className="pick-grid" role="group" aria-label="Repository">
+              <button type="button" className="pick" aria-pressed={fresh} onClick={() => setFresh(true)}>
+                <span className="pick-top"><span className="icon-tile"><Icon name="plus" /></span><span className="tick">{fresh && <Icon name="check" size={13} />}</span></span>
+                <strong>Make a new repo</strong>
+                <small className="mono">{owner}/{g!.prefix}-{name || "name"}</small>
+                <small>Private, with dev, staging and main. Your team can push.</small>
+              </button>
+              <button type="button" className="pick" aria-pressed={!fresh} onClick={() => setFresh(false)}>
+                <span className="pick-top"><span className="icon-tile"><Icon name="chain" /></span><span className="tick">{!fresh && <Icon name="check" size={13} />}</span></span>
+                <strong>Use a repo you have</strong>
+                <small>It needs dev, staging and main branches.</small>
+              </button>
+            </div>
           )}
-          <Field label="GitHub repo" hint="owner/name or a github.com link">
-            <input required className="mono" autoComplete="off" spellCheck={false} value={repo} placeholder={`${owner}/group-project`}
-              onChange={(e) => { setRepoTouched(true); setRepo(e.target.value); }} />
-          </Field>
+          {!canMake && groups?.github.ready && g?.source !== "github" && (
+            <p className="muted small note"><Icon name="clock" size={14} />New repos are made for GitHub teams. This group isn't one, so connect a repo with dev, staging and main branches.</p>
+          )}
+          {!makeRepo && (
+            <Field label="GitHub repo" hint="owner/name or a github.com link. Class repos can be private">
+              <input required className="mono" autoComplete="off" spellCheck={false} value={repo} placeholder={`${owner}/group-project`}
+                onChange={(e) => { setRepoTouched(true); setRepo(e.target.value); }} />
+            </Field>
+          )}
         </Card>
 
         <Card className="icon-list">
@@ -115,7 +135,7 @@ export default function NewStack() {
         {error && <p className="error" role="alert"><Icon name="alert" />{error}</p>}
         <div className="wizard-nav">
           <Link to="/console/stacks" className="btn btn-secondary">Cancel</Link>
-          <button className="btn btn-primary" disabled={busy || !nameOk || !repo || !group} aria-busy={busy}>
+          <button className="btn btn-primary" disabled={busy || !nameOk || (!makeRepo && !repo) || !group} aria-busy={busy}>
             <Icon name={busy ? "spin" : "deploy"} />{busy ? "Setting up…" : "Create and deploy dev"}
           </button>
         </div>
