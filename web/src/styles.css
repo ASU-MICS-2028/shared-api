@@ -240,14 +240,17 @@ input:disabled { background: var(--bg); color: var(--text-faint); }
 .side-link.active svg { color: #fb923c; }
 .side-out { margin-top: auto; }
 
-/* Ghana skyline: the picture is a mask, so its colour and strength come from tokens */
-.skyline { display: none; pointer-events: none; flex: none;
+/* Ghana skyline: background only. It is fixed behind the page, takes no space, and never
+   moves anything. The picture is a mask, so its colour and strength come from tokens. */
+.console { isolation: isolate; }
+.skyline { display: none; pointer-events: none; z-index: -1;
   -webkit-mask: var(--skyline) no-repeat; mask: var(--skyline) no-repeat; }
-.skyline-main { margin-top: auto; height: clamp(90px, 11vw, 150px); background: var(--text); opacity: 0.07;
-  -webkit-mask-size: 100% auto; mask-size: 100% auto; -webkit-mask-position: center bottom; mask-position: center bottom;
-  margin-inline: calc(var(--pad-x) * -1); margin-bottom: calc(var(--pad-b) * -1); }
+.skyline-main { position: fixed; left: 240px; right: 0; bottom: 0; height: clamp(90px, 11vw, 160px);
+  background: var(--text); opacity: 0.07;
+  -webkit-mask-size: cover; mask-size: cover; -webkit-mask-position: center bottom; mask-position: center bottom; }
 /* the sidebar is narrow: show the stretch around Independence Arch, the black star in the middle */
-.skyline-side { height: 120px; margin: calc(var(--s2) * -1) calc(var(--s4) * -1) calc(var(--s5) * -1); background: #fff; opacity: 0.12;
+.side { isolation: isolate; }
+.skyline-side { position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: #fff; opacity: 0.12;
   -webkit-mask-size: auto 120px; mask-size: auto 120px; -webkit-mask-position: 38% bottom; mask-position: 38% bottom; }
 .console[data-skyline="main"] .skyline-main, .console[data-skyline="both"] .skyline-main,
 .console[data-skyline="side"] .skyline-side, .console[data-skyline="both"] .skyline-side { display: block; }
@@ -406,6 +409,7 @@ input:disabled { background: var(--bg); color: var(--text-faint); }
   .side-out { margin-top: 0; }
   .main { --pad-x: var(--s4); --pad-b: var(--s6); padding: var(--s5) var(--pad-x) var(--pad-b); }
   .skyline-side { display: none !important; } /* the sidebar becomes a top bar on phones */
+  .skyline-main { left: 0; }
   .split { grid-template-columns: 1fr; }
   .pick-grid { grid-template-columns: 1fr; }
   .code { white-space: pre-wrap; word-break: break-all; }
