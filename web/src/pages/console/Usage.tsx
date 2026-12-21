@@ -42,15 +42,15 @@ export default function UsagePage() {
       <h2>By app</h2>
       {apps.length === 0 ? <Card className="row"><Icon name="apps" size={20} />No apps yet. <Link to="/console/apps/new">Create one</Link></Card> : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table table-cards">
             <thead><tr><th>App</th><th><span className="row"><Icon name="sms" size={14} />SMS today</span></th><th><span className="row"><Icon name="email" size={14} />Emails today</span></th><th><span className="row"><Icon name="storage" size={14} />Stored</span></th></tr></thead>
             <tbody>
               {apps.map((a) => (
                 <tr key={a.id}>
-                  <td><Link to={`/console/apps/${a.id}`}>{a.name}</Link></td>
-                  <td><div className="cell-meter">{a.sms_today} / {limits.sms_daily}<Bar value={a.sms_today} max={limits.sms_daily} /></div></td>
-                  <td><div className="cell-meter">{a.emails_today} / {limits.email_daily}<Bar value={a.emails_today} max={limits.email_daily} /></div></td>
-                  <td><div className="cell-meter">{bytes(a.storage_bytes)} / {bytes(limits.storage_bytes)}<Bar value={a.storage_bytes} max={limits.storage_bytes} /></div></td>
+                  <td data-label="App" className="cell-app"><Link to={`/console/apps/${a.id}`}>{a.name}</Link></td>
+                  <td data-label="SMS today"><div className="cell-meter">{a.sms_today} / {limits.sms_daily}<Bar value={a.sms_today} max={limits.sms_daily} /></div></td>
+                  <td data-label="Emails today"><div className="cell-meter">{a.emails_today} / {limits.email_daily}<Bar value={a.emails_today} max={limits.email_daily} /></div></td>
+                  <td data-label="Stored"><div className="cell-meter">{bytes(a.storage_bytes)} / {bytes(limits.storage_bytes)}<Bar value={a.storage_bytes} max={limits.storage_bytes} /></div></td>
                 </tr>
               ))}
             </tbody>

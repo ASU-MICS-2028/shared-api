@@ -96,19 +96,19 @@ export default function LogsPage() {
         </Card>
       ) : (
         <div className="table-wrap">
-          <table className="table">
+          <table className="table table-cards table-log">
             <thead><tr><th>When</th><th>App</th><th>Call</th><th>Result</th><th className="num">Time</th><th>What happened</th></tr></thead>
             <tbody>
               {entries.map((e) => {
                 const k = key(e);
                 return (
                   <tr key={k} className={fresh.has(k) ? "flash" : undefined}>
-                    <td><Ago at={e.at} /></td>
-                    <td><Link to={`/console/apps/${e.app_id}`}>{e.app}</Link></td>
-                    <td><span className="row"><Icon name={ICON[e.kind]} size={15} /><span className="mono">{e.method} {e.path}</span></span></td>
-                    <td><Status e={e} slow={logs.slow_ms} /></td>
-                    <td className={`num ${e.ms >= logs.slow_ms ? "slow" : ""}`}>{e.ms < 1000 ? `${e.ms} ms` : `${(e.ms / 1000).toFixed(1)} s`}</td>
-                    <td className="cell-note">{e.note}</td>
+                    <td data-label="When" className="cell-when"><Ago at={e.at} /></td>
+                    <td data-label="App" className="cell-app"><Link to={`/console/apps/${e.app_id}`}>{e.app}</Link></td>
+                    <td data-label="Call" className="cell-call"><span className="row"><Icon name={ICON[e.kind]} size={15} /><span className="mono">{e.method} {e.path}</span></span></td>
+                    <td data-label="Result" className="cell-result"><Status e={e} slow={logs.slow_ms} /></td>
+                    <td data-label="Time" className={`num ${e.ms >= logs.slow_ms ? "slow" : ""}`}>{e.ms < 1000 ? `${e.ms} ms` : `${(e.ms / 1000).toFixed(1)} s`}</td>
+                    <td data-label="What happened" className="cell-note">{e.note}</td>
                   </tr>
                 );
               })}

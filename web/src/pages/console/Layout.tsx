@@ -1,5 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { Link, NavLink, Outlet, useNavigate, useSearchParams } from "react-router-dom";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import skyline from "../../assets/skyline.png";
 import { api, ApiError, post, type App, type Me } from "../../api";
 import { Avatar, Icon, Mark, type IconName } from "../../ui";
@@ -23,8 +23,16 @@ const nav: [string, string, IconName][] = [
   ["/console/docs", "Docs", "docs"],
 ];
 
+// On phones the first four sit in the bottom bar; the rest live under More
+const PHONE_BAR = 4;
+
 export default function ConsoleLayout() {
   const navigate = useNavigate();
+  const { pathname } = useLocation();
+  const sheet = useRef<HTMLDialogElement>(null);
+  const closeSheet = () => sheet.current?.open && sheet.current.close();
+  useEffect(() => { closeSheet(); window.scrollTo({ top: 0 }); }, [pathname]);
+  const inMore = nav.slice(PHONE_BAR).some(([to]) => pathname.startsWith(to));
   const { services } = useInfo();
   const [picture, setPicture] = useState<string | null>(null);
   useEffect(() => {
@@ -81,6 +89,13 @@ export default function ConsoleLayout() {
         <button type="button" className="side-link side-out" onClick={signOut}><Icon name="out" />Sign out</button>
         <div className="skyline skyline-side" aria-hidden="true" />
       </aside>
+      <header className="topbar">
+        <Link to="/console" className="brand"><Mark /> shared toolkit</Link>
+        <button type="button" className="topbar-me" onClick={() => sheet.current?.showModal()}
+          aria-label={me ? `Account, signed in as ${me.email}` : "Account"}>
+          <Avatar src={picture} name={me?.email ?? " "} size={32} />
+        </button>
+      </header>
       <main className="main">
         {error && <p className="error" role="alert">{error}</p>}
         {me ? (
@@ -88,6 +103,30 @@ export default function ConsoleLayout() {
         ) : !error && <p className="muted">Loading…</p>}
         <div className="skyline skyline-main" aria-hidden="true" />
       </main>
+      <nav className="bottom-nav" aria-label="Console">
+        {nav.slice(0, PHONE_BAR).map(([to, label, icon]) => (
+          <NavLink key={to} to={to} end={to === "/console"} className="bottom-link"><Icon name={icon} size={22} /><span>{label}</span></NavLink>
+        ))}
+        <button type="button" className={`bottom-link${inMore ? " active" : ""}`} aria-haspopup="dialog"
+          onClick={() => sheet.current?.showModal()}><Icon name="more" size={22} /><span>More</span></button>
+      </nav>
+      <dialog ref={sheet} className="sheet" aria-label="More"
+        onClick={(e) => { if (e.target === e.currentTarget) closeSheet(); }}>
+        <div className="sheet-body">
+          <span className="sheet-grip" aria-hidden="true" />
+          <div className="who">
+            <Avatar src={picture} name={me?.email ?? " "} />
+            <span className="who-email"><span className="sr">Signed in as </span>{me?.email ?? "…"}</span>
+          </div>
+          <nav aria-label="More pages">
+            {nav.slice(PHONE_BAR).map(([to, label, icon]) => (
+              <NavLink key={to} to={to} className="side-link"><Icon name={icon} size={20} />{label}</NavLink>
+            ))}
+          </nav>
+          <button type="button" className="side-link" onClick={signOut}><Icon name="out" size={20} />Sign out</button>
+          <button type="button" className="btn btn-secondary sheet-close" onClick={closeSheet}>Close</button>
+        </div>
+      </dialog>
     </div>
   );
 }

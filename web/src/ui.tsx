@@ -7,6 +7,7 @@ import {
   ScrollText, Trash2, Server, Play, Square, RefreshCw, Rocket, Timer, Users, GitBranch, Cpu, Database, TriangleAlert,
   LoaderCircle, MemoryStick, ListFilter, Box, Brain, History, X, Pause, Wrench, Activity, Grid2x2, List,
   type LucideIcon,
+  Ellipsis,
 } from "lucide-react";
 import { post, when } from "./api";
 
@@ -21,6 +22,7 @@ const icons = {
   refresh: RefreshCw, deploy: Rocket, timer: Timer, users: Users, branch: GitBranch, cpu: Cpu, database: Database,
   warn: TriangleAlert, spin: LoaderCircle, memory: MemoryStick, filter: ListFilter, web: Globe, compose: Box,
   model: Brain, history: History, grid: Grid2x2, list: List, close: X, pause: Pause, fix: Wrench, live: Activity,
+  more: Ellipsis,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof icons;
 

@@ -266,9 +266,9 @@ function Log({ head, rows, empty, icon }: { head: string[]; rows: ReactNode[][];
   if (!rows.length) return <Card className="row muted"><Icon name={icon} size={20} />{empty}</Card>;
   return (
     <div className="table-wrap">
-      <table className="table">
+      <table className="table table-cards">
         <thead><tr>{head.map((h) => <th key={h}>{h}</th>)}</tr></thead>
-        <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
+        <tbody>{rows.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j} data-label={head[j]}>{c}</td>)}</tr>)}</tbody>
       </table>
     </div>
   );
