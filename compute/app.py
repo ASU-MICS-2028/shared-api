@@ -54,7 +54,14 @@ GRACE_DAYS = 21  # production only: it keeps running this long past its lease, w
 DELETE_AFTER_DAYS = 30  # stopped this long and the app goes
 STEPS = ["Project", "Environments", "Repository", "Applications", "Settings", "First deploy"]
 NAME = re.compile(r"[a-z][a-z0-9-]{1,22}[a-z0-9]")
-REPO = re.compile(r"(?:https://github\.com/)?([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?")
+OWNER, REPO_NAME = re.compile(r"[A-Za-z0-9-]{1,39}"), re.compile(r"[A-Za-z0-9._-]{1,100}")
+
+
+def parse_repo(repo: str) -> tuple[str, str] | None:
+    """owner/name or a github.com link, with or without .git. No backtracking regex on what people type."""
+    r = repo.strip().removeprefix("https://github.com/").removesuffix("/").removesuffix(".git")
+    owner, _, name = r.partition("/")
+    return (owner, name) if OWNER.fullmatch(owner) and REPO_NAME.fullmatch(name) else None
 
 
 def parse_groups(text: str) -> dict[str, dict]:
@@ -201,7 +208,7 @@ def set_step(stack_id: str, n: int, state: str, message: str | None = None) -> N
 
 
 def repo_url(repo: str) -> str:
-    owner, name = REPO.fullmatch(repo).groups()
+    owner, name = parse_repo(repo)
     return f"https://github.com/{owner}/{name}"
 
 
@@ -228,7 +235,7 @@ async def step_repository(s, envs):
         if not GITHUB_APP_UUID:
             raise StepFailed("Making a repo for you waits for the class GitHub App. Connect a public repo for now")
         raise StepFailed("Making repos isn't built yet")
-    if not REPO.fullmatch(s["repo"]):
+    if not parse_repo(s["repo"]):
         raise StepFailed("Use owner/name or a github.com link")
     return f"Using {repo_url(s['repo'])} with branches dev, staging and main"
 
@@ -419,7 +426,7 @@ async def create_stack(body: StackIn, tasks: BackgroundTasks, who: Caller = Depe
         raise HTTPException(422, f"kind must be one of {', '.join(KINDS)}")
     if not NAME.fullmatch(body.name):
         raise HTTPException(422, "Use 3 to 24 lowercase letters, digits and dashes, starting with a letter")
-    if body.repo and not REPO.fullmatch(body.repo.strip()):
+    if body.repo and not parse_repo(body.repo):
         raise HTTPException(422, "repo must be owner/name or a github.com link")
     if not body.repo and not GITHUB_APP_UUID:
         raise HTTPException(422, "Making a repo waits for the class GitHub App. Connect a public repo for now")
