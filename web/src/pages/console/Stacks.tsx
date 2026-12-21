@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { type Capacity, type Group, type Stack } from "../../api";
 import { useInfo } from "../../info";
@@ -39,7 +39,30 @@ function StackCard({ s }: { s: Stack }) {
   );
 }
 
-function GroupSection({ g }: { g: Group }) {
+// One line per stack, for scanning many groups at once
+function StackRow({ s }: { s: Stack }) {
+  const k = KINDS[s.kind];
+  const failed = s.steps.some((st) => st.state === "failed");
+  return (
+    <Link to={`/console/stacks/${s.id}`} className="stack-row">
+      <span className="row stack-row-name">
+        <span className="icon-tile"><Icon name={k.icon} /></span>
+        <span><span className="app-name">{s.name}</span><br /><span className="mono muted small">{s.code}-{s.name}</span></span>
+      </span>
+      <Chip icon={k.icon}>{k.label}</Chip>
+      <span className="stack-row-envs">
+        {failed
+          ? <span className="error"><Icon name="alert" />Setup stopped</span>
+          : s.envs.map((e) => <span key={e.env} className="row small"><strong>{ENV_LABEL[e.env]}</strong><EnvStatus env={e} /></span>)}
+      </span>
+      <Icon name="next" />
+    </Link>
+  );
+}
+
+type View = "grid" | "list";
+
+function GroupSection({ g, view }: { g: Group; view: View }) {
   const left = g.max_stacks - g.stacks.length;
   return (
     <section className="stack" aria-labelledby={`g-${g.prefix}`}>
@@ -64,15 +87,27 @@ function GroupSection({ g }: { g: Group }) {
         </span>
         <span className="muted small">{g.stacks.length} of {g.max_stacks} stacks</span>
       </div>
-      <div className="grid3">
-        {g.stacks.map((s) => <StackCard key={s.id} s={s} />)}
-        {left > 0 && (
-          <Link to={`/console/stacks/new?group=${g.prefix}`} className="new-card">
-            <span className="new-card-icon"><Icon name="plus" size={20} /></span>New stack
-            <span className="muted small">{left} left</span>
-          </Link>
-        )}
-      </div>
+      {view === "grid" ? (
+        <div className="grid3">
+          {g.stacks.map((s) => <StackCard key={s.id} s={s} />)}
+          {left > 0 && (
+            <Link to={`/console/stacks/new?group=${g.prefix}`} className="new-card">
+              <span className="new-card-icon"><Icon name="plus" size={20} /></span>New stack
+              <span className="muted small">{left} left</span>
+            </Link>
+          )}
+        </div>
+      ) : (
+        <div className="card stack-list">
+          {g.stacks.map((s) => <StackRow key={s.id} s={s} />)}
+          {left > 0 && (
+            <Link to={`/console/stacks/new?group=${g.prefix}`} className="stack-row stack-row-new">
+              <span className="row"><span className="new-card-icon"><Icon name="plus" size={16} /></span>New stack</span>
+              <span className="muted small">{left} left</span>
+            </Link>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -92,6 +127,11 @@ export default function Stacks() {
   const { groups, error } = useGroups();
   const [params, setParams] = useSearchParams();
   const toast = useToast();
+  // grid or list, remembered in this browser
+  const [view, setView] = useState<View>(() => {
+    try { return localStorage.getItem("kit-stacks-view") === "list" ? "list" : "grid"; } catch { return "grid"; }
+  });
+  const pick = (v: View) => { setView(v); try { localStorage.setItem("kit-stacks-view", v); } catch { /* fine */ } };
   useEffect(() => {
     const linked = params.get("linked"), failed = params.get("link_error");
     if (linked) toast(`Linked to GitHub as ${linked}`);
@@ -113,7 +153,13 @@ export default function Stacks() {
   }
   return (
     <>
-      <PageHead title="Stacks" sub={<span><Icon name="branch" size={14} />dev, staging and main, each at its own address</span>} />
+      <PageHead title="Stacks" sub={<span><Icon name="branch" size={14} />dev, staging and main, each at its own address</span>}
+        actions={
+          <div className="seg" role="group" aria-label="Show stacks as">
+            <button type="button" aria-pressed={view === "grid"} onClick={() => pick("grid")}><Icon name="grid" size={15} />Grid</button>
+            <button type="button" aria-pressed={view === "list"} onClick={() => pick("list")}><Icon name="list" size={15} />List</button>
+          </div>
+        } />
       {error && <Banner tone="err" title="Couldn't load your stacks">{error.message}</Banner>}
       {!groups ? <p className="muted">Loading…</p> : (
         <>
@@ -127,7 +173,7 @@ export default function Stacks() {
                 ? "Stacks belong to groups, which come from GitHub teams. Link GitHub above to find yours."
                 : "Stacks belong to groups. Ask a system admin to add you to your team on GitHub."}</p>
             </Card>
-          ) : groups.groups.map((g) => <GroupSection key={g.prefix} g={g} />)}
+          ) : groups.groups.map((g) => <GroupSection key={g.prefix} g={g} view={view} />)}
         </>
       )}
     </>
