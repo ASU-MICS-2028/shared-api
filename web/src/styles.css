@@ -239,7 +239,19 @@ input:disabled { background: var(--bg); color: var(--text-faint); }
 .side-link.active { background: var(--side-raised); color: #fff; font-weight: 600; }
 .side-link.active svg { color: #fb923c; }
 .side-out { margin-top: auto; }
-.main { flex: 1; min-width: 0; padding: var(--s6) var(--s7) var(--s7); display: flex; flex-direction: column; gap: var(--s5); max-width: 1280px; }
+
+/* Ghana skyline: the picture is a mask, so its colour and strength come from tokens */
+.skyline { display: none; pointer-events: none; flex: none;
+  -webkit-mask: var(--skyline) no-repeat; mask: var(--skyline) no-repeat; }
+.skyline-main { margin-top: auto; height: clamp(90px, 11vw, 150px); background: var(--text); opacity: 0.07;
+  -webkit-mask-size: 100% auto; mask-size: 100% auto; -webkit-mask-position: center bottom; mask-position: center bottom;
+  margin-inline: calc(var(--pad-x) * -1); margin-bottom: calc(var(--pad-b) * -1); }
+/* the sidebar is narrow: show the stretch around Independence Arch, the black star in the middle */
+.skyline-side { height: 120px; margin: calc(var(--s2) * -1) calc(var(--s4) * -1) calc(var(--s5) * -1); background: #fff; opacity: 0.12;
+  -webkit-mask-size: auto 120px; mask-size: auto 120px; -webkit-mask-position: 38% bottom; mask-position: 38% bottom; }
+.console[data-skyline="main"] .skyline-main, .console[data-skyline="both"] .skyline-main,
+.console[data-skyline="side"] .skyline-side, .console[data-skyline="both"] .skyline-side { display: block; }
+.main { --pad-x: var(--s7); --pad-b: var(--s7); flex: 1; min-width: 0; padding: var(--s6) var(--pad-x) var(--pad-b); display: flex; flex-direction: column; gap: var(--s5); max-width: 1280px; }
 .page-head { display: flex; flex-direction: column; gap: var(--s2); }
 .crumb { font-size: var(--t-sm); color: var(--text-faint); display: flex; gap: var(--s2); align-items: center; }
 .crumb a { color: var(--text-faint); }
@@ -392,7 +404,8 @@ input:disabled { background: var(--bg); color: var(--text-faint); }
   .side { width: 100%; height: auto; position: static; gap: var(--s3); padding: var(--s3) var(--s4); }
   .side nav { flex-direction: row; flex-wrap: wrap; }
   .side-out { margin-top: 0; }
-  .main { padding: var(--s5) var(--s4) var(--s6); }
+  .main { --pad-x: var(--s4); --pad-b: var(--s6); padding: var(--s5) var(--pad-x) var(--pad-b); }
+  .skyline-side { display: none !important; } /* the sidebar becomes a top bar on phones */
   .split { grid-template-columns: 1fr; }
   .pick-grid { grid-template-columns: 1fr; }
   .code { white-space: pre-wrap; word-break: break-all; }
