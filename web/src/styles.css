@@ -245,13 +245,14 @@ input:disabled { background: var(--bg); color: var(--text-faint); }
 .console { isolation: isolate; }
 .skyline { display: none; pointer-events: none; z-index: -1;
   -webkit-mask: var(--skyline) no-repeat; mask: var(--skyline) no-repeat; }
-.skyline-main { position: fixed; left: 240px; right: 0; bottom: 0; height: clamp(90px, 11vw, 160px);
+/* the whole picture, never cropped or stretched: contain keeps its 7.6:1 shape, centred along the bottom */
+.skyline-main { position: fixed; left: 240px; right: 0; bottom: 0; height: clamp(56px, 7vw, 120px);
   background: var(--text); opacity: 0.07;
-  -webkit-mask-size: cover; mask-size: cover; -webkit-mask-position: center bottom; mask-position: center bottom; }
-/* the sidebar is narrow: show the stretch around Independence Arch, the black star in the middle */
+  -webkit-mask-size: contain; mask-size: contain; -webkit-mask-position: center bottom; mask-position: center bottom; }
+/* the sidebar is narrow, so there the whole skyline is small */
 .side { isolation: isolate; }
-.skyline-side { position: absolute; left: 0; right: 0; bottom: 0; height: 120px; background: #fff; opacity: 0.12;
-  -webkit-mask-size: auto 120px; mask-size: auto 120px; -webkit-mask-position: 38% bottom; mask-position: 38% bottom; }
+.skyline-side { position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: #fff; opacity: 0.14;
+  -webkit-mask-size: contain; mask-size: contain; -webkit-mask-position: center bottom; mask-position: center bottom; }
 .console[data-skyline="main"] .skyline-main, .console[data-skyline="both"] .skyline-main,
 .console[data-skyline="side"] .skyline-side, .console[data-skyline="both"] .skyline-side { display: block; }
 .main { --pad-x: var(--s7); --pad-b: var(--s7); flex: 1; min-width: 0; padding: var(--s6) var(--pad-x) var(--pad-b); display: flex; flex-direction: column; gap: var(--s5); max-width: 1280px; }
