@@ -5,9 +5,9 @@ import { Ago, Card, Chip, Icon, PageHead, Toggle, type IconName } from "../../ui
 import { useConsole } from "./Layout";
 
 const KINDS: ["" | LogEntry["kind"], string, IconName][] = [
-  ["", "All", "logs"], ["ussd", "USSD", "ussd"], ["sms", "SMS", "sms"], ["email", "Email", "email"], ["files", "Storage", "storage"],
+  ["", "All", "logs"], ["ussd", "USSD", "ussd"], ["sms", "SMS", "sms"], ["email", "Email", "email"], ["files", "Storage", "storage"], ["payments", "Payments", "payments"],
 ];
-const ICON: Record<LogEntry["kind"], IconName> = { ussd: "ussd", sms: "sms", email: "email", files: "storage" };
+const ICON: Record<LogEntry["kind"], IconName> = { ussd: "ussd", sms: "sms", email: "email", files: "storage", payments: "payments" };
 
 function Status({ e, slow }: { e: LogEntry; slow: number }) {
   if (e.status === 0) return <Chip tone="err" icon="alert">No reply</Chip>;

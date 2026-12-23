@@ -31,7 +31,7 @@ export default function NewApp() {
   const navigate = useNavigate();
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
-  const [on, setOn] = useState({ sms: false, storage: false, email: false });
+  const [on, setOn] = useState({ sms: false, storage: false, email: false, payments: false });
   const [url, setUrl] = useState("");
   const [format, setFormat] = useState<Format>("gateway");
   const [option, setOption] = useState("");
@@ -68,6 +68,7 @@ export default function NewApp() {
     ["sms", "SMS", `${limits.sms_daily} a day, Ghana numbers`, "sms"],
     ["storage", "Storage", `${bytes(limits.storage_bytes)}, ${bytes(limits.file_bytes)} a file`, "storage"],
     ["email", "Email", `${limits.email_daily} recipients a day`, "email"],
+    ["payments", "Payments", "Mobile Money and card, in cedis", "payments"],
   ];
 
   return (

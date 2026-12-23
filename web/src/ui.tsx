@@ -5,7 +5,7 @@ import {
   ExternalLink, Eye, EyeOff, FileText, Gauge, Globe, HardDrive, Hash, Inbox, KeyRound, Layers, LayoutGrid, Link2, LogOut,
   Mail, MessageSquare, Phone, PhoneOff, Plus, RotateCw, Save, Search, Send, ShieldCheck, Smartphone, Zap,
   ScrollText, Trash2, Server, Play, Square, RefreshCw, Rocket, Timer, Users, GitBranch, Cpu, Database, TriangleAlert,
-  LoaderCircle, MemoryStick, ListFilter, Box, Brain, History, X, Pause, Wrench, Activity, Grid2x2, List,
+  LoaderCircle, MemoryStick, ListFilter, Box, Brain, History, X, Pause, Wrench, Activity, Grid2x2, List, CreditCard,
   type LucideIcon,
   Ellipsis,
 } from "lucide-react";
@@ -22,7 +22,7 @@ const icons = {
   refresh: RefreshCw, deploy: Rocket, timer: Timer, users: Users, branch: GitBranch, cpu: Cpu, database: Database,
   warn: TriangleAlert, spin: LoaderCircle, memory: MemoryStick, filter: ListFilter, web: Globe, compose: Box,
   model: Brain, history: History, grid: Grid2x2, list: List, close: X, pause: Pause, fix: Wrench, live: Activity,
-  more: Ellipsis,
+  more: Ellipsis, payments: CreditCard,
 } satisfies Record<string, LucideIcon>;
 export type IconName = keyof typeof icons;
 

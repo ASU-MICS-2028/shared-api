@@ -1,4 +1,4 @@
-"""Shared toolkit: one USSD code, SMS, storage and email for every class project.
+"""Shared toolkit: one USSD code, SMS, storage, email and payments for every class project.
 
 Class members sign in on the portal with a code sent to their email, register their
 apps and switch on what they need. Apps live in SQLite; USSD sessions in memory.
@@ -59,6 +59,9 @@ VMS_API_KEY = os.environ.get("VMS_API_KEY", "")
 # Domains verified in VMS that apps may send from, e.g. "asumics.online"; the first is the default
 EMAIL_DOMAINS = [d.strip().lower() for d in os.environ.get("EMAIL_DOMAINS", "").split(",") if d.strip()]
 EMAIL_DAILY_LIMIT = int(os.environ.get("EMAIL_DAILY_LIMIT", "100"))  # recipients per app per day, it's our credit
+PAYMENT_API_URL = os.environ.get("PAYMENT_API_URL", "https://utilities.votex365.com/api/v1/partner").rstrip("/")
+PAYMENT_API_KEY = os.environ.get("PAYMENT_API_KEY", "")  # vxp_test_… (no money moves) or vxp_live_…
+PAYMENT_WEBHOOK_SECRET = os.environ.get("PAYMENT_WEBHOOK_SIGNING_SECRET", "")
 COMPUTE_URL = os.environ.get("COMPUTE_URL", "")  # the compute service, which holds the Coolify token
 COMPUTE_KEY = os.environ.get("COMPUTE_KEY", "")
 APPS_PER_MEMBER = 5  # the daily limits are per app, so this caps what one person can spend
@@ -97,6 +100,15 @@ db.execute("create table if not exists sms(app_id text not null, msisdn text not
 db.execute("create table if not exists requests(app_id text not null, kind text not null, method text not null,"
            " path text not null, status integer not null, ms integer not null, note text, created_at text not null)")
 db.execute("create index if not exists requests_by_app on requests(app_id, created_at)")
+# id is Votex's payment id; reference is the app's own. Kept when an app is deleted: they're money records.
+db.execute("create table if not exists payments(id text primary key, app_id text not null, reference text not null,"
+           " amount real not null, status text not null, livemode integer not null, notify_url text,"
+           " metadata text, created_at text not null, paid_at text)")
+db.execute("create index if not exists payments_by_app on payments(app_id, reference)")
+try:  # apps made before payments existed
+    db.execute("alter table apps add column payments integer not null default 0")
+except sqlite3.OperationalError:
+    pass
 LOG_DAYS = 14
 SLOW_MS = 2000  # Nalo gives up on a menu after about 4 seconds, so 2 is worth a warning
 
@@ -107,7 +119,7 @@ client = httpx.AsyncClient(timeout=APP_TIMEOUT)
 app = FastAPI(title="Shared toolkit", docs_url=None, redoc_url=None)
 
 
-BACKEND_CALL = re.compile(r"/api/apps/([0-9a-f]{8})/(sms|email|files)(/.*)?")
+BACKEND_CALL = re.compile(r"/api/apps/([0-9a-f]{8})/(sms|email|files|payments)(/.*)?")
 
 
 @app.middleware("http")
@@ -442,6 +454,7 @@ class AppIn(BaseModel):
     sms: bool = False
     storage: bool = False
     email: bool = False
+    payments: bool = False
 
 
 class AppUpdate(AppIn):
@@ -450,7 +463,7 @@ class AppUpdate(AppIn):
 
 def public(a: sqlite3.Row) -> dict:
     return {k: a[k] for k in ("id", "name", "url", "format", "option", "secret")} | {
-        k: bool(a[k]) for k in ("sms", "storage", "email")}
+        k: bool(a[k]) for k in ("sms", "storage", "email", "payments")}
 
 
 def apps_of(email: str) -> list[sqlite3.Row]:
@@ -483,10 +496,10 @@ def write(app_id: str, new: dict) -> dict:
             raise HTTPException(409, f"Menu number {new['option']} is taken by {other['name']}")
         if other:  # its owner has left the class list
             db.execute("update apps set option = null where id = ?", (other["id"],))
-    db.execute("insert into apps(id, owner, name, url, format, secret, option, sms, storage, email, created_at)"
-               " values (:id,:owner,:name,:url,:format,:secret,:option,:sms,:storage,:email,:created_at)"
+    db.execute("insert into apps(id, owner, name, url, format, secret, option, sms, storage, email, payments, created_at)"
+               " values (:id,:owner,:name,:url,:format,:secret,:option,:sms,:storage,:email,:payments,:created_at)"
                " on conflict(id) do update set name=:name, url=:url, format=:format, option=:option,"
-               " sms=:sms, storage=:storage, email=:email", new)
+               " sms=:sms, storage=:storage, email=:email, payments=:payments", new)
     return public(get_app(app_id))
 
 
@@ -681,10 +694,14 @@ async def activity(app_id: str, mine: sqlite3.Row = Depends(my_app)):
     mail_rows = db.execute("select recipients, ok, created_at from emails where app_id = ?"
                            " order by created_at desc, rowid desc limit 20", (app_id,)).fetchall()
     file_rows = db.execute("select * from files where app_id = ? order by created_at desc", (app_id,)).fetchall()
+    pay_rows = db.execute("select * from payments where app_id = ? order by created_at desc, rowid desc limit 20",
+                          (app_id,)).fetchall()
     return {"usage": usage_of(app_id, today), "limits": limits(),
             "sms": [{"to": short_number(r["msisdn"]), "ok": bool(r["ok"]), "at": r["created_at"]} for r in sms_rows],
             "emails": [{"recipients": r["recipients"], "ok": bool(r["ok"]), "at": r["created_at"]} for r in mail_rows],
-            "files": [file_out(r) for r in file_rows]}
+            "files": [file_out(r) for r in file_rows],
+            "payments": [{k: r[k] for k in ("reference", "amount", "status")} | {"livemode": bool(r["livemode"]),
+                         "at": r["created_at"]} for r in pay_rows]}
 
 
 def owned(app_id: str, secret: str) -> sqlite3.Row:
@@ -810,6 +827,152 @@ async def send_email(app_id: str, body: EmailIn, x_app_secret: str = Header(),
             "remaining_today": EMAIL_DAILY_LIMIT - sent - len(to)}
 
 
+# ---------- Payments (Votex365 partner API) ----------
+# The kit holds one Votex key. Each app's reference goes to Votex as "<app_id>-<reference>", so
+# apps can't clash or see each other's payments. Votex tells us when a payment settles; we pass
+# that on to the app's notify_url, signed with the app's secret like USSD requests.
+# With a vxp_test_ key the checkout is simulated (Pay and Fail buttons) and no money moves.
+
+class PaymentIn(BaseModel):
+    amount: float = Field(gt=0, le=10_000)  # GHS
+    description: str = Field(min_length=1, max_length=200)
+    reference: str = Field(min_length=1, max_length=90, pattern=r"^[A-Za-z0-9._:-]+$")  # the app's order id
+    return_url: str = Field(max_length=500)
+    cancel_url: str | None = Field(None, max_length=500)
+    notify_url: str | None = Field(None, max_length=300)  # where we POST the result
+    customer: dict[str, str] | None = None  # name, phone, email
+    metadata: dict | None = None
+
+
+def payment_out(r: sqlite3.Row, extra: dict | None = None) -> dict:
+    return {"id": r["id"], "reference": r["reference"], "amount": r["amount"], "currency": "GHS",
+            "status": r["status"], "livemode": bool(r["livemode"]), "metadata": json.loads(r["metadata"] or "null"),
+            "created_at": r["created_at"], "paid_at": r["paid_at"]} | (extra or {})
+
+
+def payments_app(app_id: str, secret: str) -> sqlite3.Row:
+    a = owned(app_id, secret)
+    if not a["payments"]:
+        raise HTTPException(403, "Payments aren't switched on for this app")
+    if not PAYMENT_API_KEY or not PAYMENT_WEBHOOK_SECRET:
+        raise HTTPException(503, "Payments are not set up on the gateway")
+    return a
+
+
+async def votex(method: str, path: str, **kw) -> tuple[int | None, dict]:
+    """(status, answer). Status is None when Votex couldn't be reached."""
+    try:
+        r = await client.request(method, f"{PAYMENT_API_URL}{path}", timeout=20,
+                                 headers={"Authorization": f"Bearer {PAYMENT_API_KEY}"}, **kw)
+        data = r.json()
+    except (httpx.HTTPError, ValueError):
+        return None, {}
+    return r.status_code, data if isinstance(data, dict) else {"detail": data}
+
+
+def settle(row: sqlite3.Row, status: str, paid_at: str | None) -> sqlite3.Row:
+    """Paid is final: a late 'failed' never undoes it."""
+    if row["status"] != "paid" and status in ("pending", "paid", "failed"):
+        db.execute("update payments set status = ?, paid_at = ? where id = ?", (status, paid_at, row["id"]))
+    return db.execute("select * from payments where id = ?", (row["id"],)).fetchone()
+
+
+@app.post("/api/apps/{app_id}/payments")
+async def create_payment(app_id: str, body: PaymentIn, response: Response, x_app_secret: str = Header()):
+    payments_app(app_id, x_app_secret)
+    if round(body.amount, 2) != body.amount:
+        raise HTTPException(422, "amount can have at most 2 decimal places")
+    for u in (body.return_url, body.cancel_url):
+        if u and urlparse(u).scheme not in ("https", "http"):
+            raise HTTPException(422, "return_url and cancel_url must be web addresses")
+    if body.notify_url:
+        try:
+            await check_url(body.notify_url)
+        except ValueError as e:
+            raise HTTPException(422, f"notify_url: {e}") from None
+    payload = body.model_dump(exclude={"notify_url"}, exclude_none=True) | {"reference": f"{app_id}-{body.reference}"}
+    status, data = await votex("POST", "/payments", json=payload)
+    if status not in (200, 201) or "id" not in data:
+        log.warning("payment for app %s failed: votex status %r", app_id, status)
+        d = data.get("detail")
+        msg = d.get("message") if isinstance(d, dict) else None
+        if status == 409:
+            raise HTTPException(409, "That reference is already paid, or was used with a different amount")
+        if status == 422:
+            raise HTTPException(422, msg or f"Payment provider refused it: {d}")
+        raise HTTPException(502, "Payment provider failed. Retry with the same reference")
+    # Same reference again while pending: Votex returns the same payment, so this updates in place
+    db.execute("insert into payments(id, app_id, reference, amount, status, livemode, notify_url, metadata, created_at,"
+               " paid_at) values (?,?,?,?,?,?,?,?,?,?) on conflict(id) do update set notify_url = excluded.notify_url",
+               (data["id"], app_id, body.reference, body.amount, data.get("status", "pending"),
+                int(bool(data.get("livemode"))), body.notify_url, json.dumps(body.metadata) if body.metadata else None,
+                datetime.now(UTC).isoformat(timespec="seconds"), data.get("paid_at")))
+    response.status_code = status
+    row = db.execute("select * from payments where id = ?", (data["id"],)).fetchone()
+    return payment_out(row, {"checkout_url": data.get("checkout_url")})
+
+
+@app.get("/api/apps/{app_id}/payments/{reference}")
+async def get_payment(app_id: str, reference: str, x_app_secret: str = Header()):
+    """For when the customer comes back: asks Votex again if we haven't heard it's paid."""
+    payments_app(app_id, x_app_secret)
+    row = db.execute("select * from payments where app_id = ? and reference = ? order by created_at desc limit 1",
+                     (app_id, reference)).fetchone()
+    if row is None:
+        raise HTTPException(404, "No payment with that reference")
+    if row["status"] != "paid":
+        status, data = await votex("GET", f"/payments/{row['id']}")
+        if status == 200:
+            row = settle(row, data.get("status", ""), data.get("paid_at"))
+    return payment_out(row)
+
+
+@app.post("/api/payments/webhook")
+async def payment_webhook(request: Request):
+    """Votex calls this when a payment settles. A non-2xx answer makes Votex retry every ~5 minutes, 5 times."""
+    if not PAYMENT_WEBHOOK_SECRET:
+        raise HTTPException(503, "Payments are not set up on the gateway")
+    body = await request.body()
+    ts = request.headers.get("x-votex-webhook-timestamp", "")
+    good = ts.isdigit() and abs(time.time() - int(ts)) <= 300 and hmac.compare_digest(
+        sign(PAYMENT_WEBHOOK_SECRET.encode(), ts, body), request.headers.get("x-votex-webhook-signature", ""))
+    if not good:
+        raise HTTPException(401, "Bad signature")
+    try:
+        event = json.loads(body)
+        data = event["data"]
+        pid, amount = str(data["id"]), float(data["amount"])
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(422, "Not a payment event") from None
+    row = db.execute("select * from payments where id = ?", (pid,)).fetchone()
+    if row is None:  # not made through the kit (or we lost it before saving): nothing to do
+        log.info("webhook for unknown payment %s", pid)
+        return {"ok": True}
+    if abs(amount - row["amount"]) > 0.005:
+        log.warning("webhook amount %s doesn't match payment %s (%s); ignored", amount, pid, row["amount"])
+        return {"ok": True}
+    row = settle(row, str(data.get("status", "")), data.get("paid_at"))
+    a = get_app(row["app_id"])
+    if not row["notify_url"] or a is None or not active(a):
+        return {"ok": True}
+    out = json.dumps({"event": event.get("event"), "livemode": bool(row["livemode"]), "data": payment_out(row)}).encode()
+    ts, started = str(int(time.time())), time.monotonic()
+    status = 0
+    try:
+        await check_url(row["notify_url"])
+        r = await client.post(row["notify_url"], content=out, timeout=10, headers={
+            "Content-Type": "application/json", "X-Kit-Timestamp": ts,
+            "X-Kit-Signature": sign(a["secret"].encode(), ts, out)})
+        status = r.status_code
+    except (httpx.HTTPError, ValueError) as e:
+        log.warning("payment notify for app %s failed: %s", a["id"], type(e).__name__)
+    record(a["id"], "payments", "POST", "notify " + urlparse(row["notify_url"]).netloc, status, started,
+           None if 200 <= status < 300 else "Your notify_url didn't answer 2xx; we'll try again in about 5 minutes")
+    if not 200 <= status < 300:
+        raise HTTPException(502, "The app didn't take the notification")  # Votex retries
+    return {"ok": True}
+
+
 # ---------- Storage (Cloudflare R2, S3 API) ----------
 # Each app gets its own folder, toolkit/<app_id>/, in the shared bucket, and a size quota.
 # Files go through the gateway on upload (so we can enforce size and quota) and come back
@@ -925,9 +1088,10 @@ async def info():
             "services": {"sms": bool(NALO_SMS_API_KEY and NALO_SMS_SENDER_ID),
                          "storage": bool(R2_ENDPOINT and R2_BUCKET and R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY),
                          "email": bool(VMS_API_KEY and EMAIL_DOMAINS),
+                         "payments": bool(PAYMENT_API_KEY and PAYMENT_WEBHOOK_SECRET),
                          "sign_in": bool(VMS_API_KEY and EMAIL_DOMAINS and MEMBERS),
                          "compute": bool(COMPUTE_URL and COMPUTE_KEY)},
-            "max_apps": APPS_PER_MEMBER}
+            "payments_live": PAYMENT_API_KEY.startswith("vxp_live_"), "max_apps": APPS_PER_MEMBER}
 
 
 @app.get("/health")
