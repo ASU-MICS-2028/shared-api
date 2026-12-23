@@ -5,13 +5,13 @@ import { CopyButton, Icon, Screen, Simulator } from "../ui";
 import { PublicPage } from "./Public";
 
 export default function Landing() {
-  const { service_code, limits } = useInfo();
+  const { service_code, limits, payments_live } = useInfo();
   return (
     <PublicPage>
       <section className="hero" id="simulator">
         <div className="hero-copy">
           <h1>Give your class project a USSD menu on <Screen>{service_code}</Screen> by tonight.</h1>
-          <p className="lede">SMS, file storage and email come with it, behind one app ID and secret.</p>
+          <p className="lede">SMS, file storage, email and payments come with it, behind one app ID and secret.</p>
           <div className="actions">
             <Link to="/sign-in" className="btn btn-primary btn-lg">Sign in with your class email</Link>
             <Link to="/docs" className="btn btn-secondary btn-lg"><Icon name="docs" />Docs</Link>
@@ -41,6 +41,11 @@ export default function Landing() {
           <span className="kit-icon"><Icon name="email" size={24} /></span>
           <span className="kit-figure">{limits.email_daily}<small> emails a day</small></span>
           <p>From your own @asumics.online address</p>
+        </div>
+        <div className="kit-item">
+          <span className="kit-icon"><Icon name="payments" size={24} /></span>
+          <span className="kit-figure">GHS<small> MoMo and card</small></span>
+          <p>{payments_live ? "Checkout links, confirmed to your backend" : "Test checkout for now: no money moves"}</p>
         </div>
       </section>
 

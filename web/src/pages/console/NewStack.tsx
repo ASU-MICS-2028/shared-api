@@ -124,7 +124,7 @@ export default function NewStack() {
           </div>
           <label className="icon-row">
             <span className="icon-tile"><Icon name="chain" /></span>
-            <span className="row-text">Toolkit app<small>Sets TOOLKIT_APP_ID and its secret, for SMS, storage and email.</small></span>
+            <span className="row-text">Toolkit app<small>Sets TOOLKIT_APP_ID and its secret, for SMS, storage, email and payments.</small></span>
             <select className="select-sm" value={appId} onChange={(e) => setAppId(e.target.value)} aria-label="Toolkit app">
               <option value="">None</option>
               {me.apps.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}

@@ -177,7 +177,7 @@ input:disabled { background: var(--bg); color: var(--text-faint); }
 .hero-copy { flex: 1; display: flex; flex-direction: column; gap: var(--s5); align-items: flex-start; }
 .hero h1 { font-size: var(--t-3xl); line-height: 1.02; letter-spacing: -0.035em; }
 .lede { font-size: var(--t-lg); line-height: 1.55; color: var(--text-muted); max-width: 52ch; }
-.kit { padding: 0 var(--s9) var(--s8); display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: var(--s4); align-items: start; }
+.kit { padding: 0 var(--s9) var(--s8); display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr 1fr; gap: var(--s4); align-items: start; }
 .kit-item { display: flex; flex-direction: column; gap: var(--s3); }
 .kit-icon { width: 48px; height: 48px; border-radius: var(--r-md); display: grid; place-items: center; background: var(--side); color: #fff; }
 .kit-item.lead { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); padding: var(--s5); }
