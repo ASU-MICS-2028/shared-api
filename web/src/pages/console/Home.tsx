@@ -27,11 +27,11 @@ export default function Home() {
 
   const steps: [string, boolean, string][] = [
     ["Create an app", n > 0, "/console/apps/new"],
-    ["Switch on a service", me.apps.some((a) => a.url || a.sms || a.storage || a.email), first],
+    ["Switch on a service", me.apps.some((a) => a.url || a.sms || a.storage || a.email || a.payments), first],
     ["Dial it in the simulator", me.apps.some((a) => a.url), `${first}/ussd`],
     ["Take a menu number", me.apps.some((a) => a.option !== null), `${first}/ussd`],
   ];
-  const svc: [keyof typeof services, string, IconName][] = [["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"]];
+  const svc: [keyof typeof services, string, IconName][] = [["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"], ["payments", "Payments", "payments"]];
   const down = svc.filter(([k]) => !services[k]).map(([, l]) => l);
 
   return (
