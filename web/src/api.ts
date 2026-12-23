@@ -12,6 +12,7 @@ export interface App {
   sms: boolean;
   storage: boolean;
   email: boolean;
+  payments: boolean;
 }
 
 export interface Me {
@@ -32,7 +33,8 @@ export interface Info {
   service_code: string;
   menu: string;
   limits: Limits;
-  services: { sms: boolean; storage: boolean; email: boolean; sign_in: boolean; compute: boolean };
+  services: { sms: boolean; storage: boolean; email: boolean; payments: boolean; sign_in: boolean; compute: boolean };
+  payments_live: boolean;
   max_apps: number;
 }
 
@@ -62,12 +64,13 @@ export interface Activity {
   sms: { to: string; ok: boolean; at: string }[];
   emails: { recipients: number; ok: boolean; at: string }[];
   files: StoredFile[];
+  payments: { reference: string; amount: number; status: "pending" | "paid" | "failed"; livemode: boolean; at: string }[];
 }
 
 export interface LogEntry {
   app_id: string;
   app: string;
-  kind: "ussd" | "sms" | "email" | "files";
+  kind: "ussd" | "sms" | "email" | "files" | "payments";
   method: string;
   path: string;
   status: number;

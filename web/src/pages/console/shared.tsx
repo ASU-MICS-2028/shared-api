@@ -10,8 +10,9 @@ export function useUsage() {
   return usage;
 }
 
-export const FEATURES: [keyof Pick<App, "sms" | "storage" | "email"> | "ussd", string, IconName][] = [
+export const FEATURES: [keyof Pick<App, "sms" | "storage" | "email" | "payments"> | "ussd", string, IconName][] = [
   ["ussd", "USSD", "ussd"], ["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"],
+  ["payments", "Payments", "payments"],
 ];
 
 export function has(a: App, f: (typeof FEATURES)[number][0]) {
@@ -22,7 +23,7 @@ export function features(a: App): string[] {
   return FEATURES.filter(([k]) => has(a, k)).map(([, label]) => label);
 }
 
-// Four icons, one per service: filled when it's on, dashed when it's off.
+// Five icons, one per service: filled when it's on, dashed when it's off.
 export function FeatureIcons({ app }: { app: App }) {
   return (
     <div className="feature-icons" role="list" aria-label="Services">

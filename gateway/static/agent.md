@@ -107,6 +107,23 @@ Content-Type: application/json
 - Status codes: 403 email not switched on, 422 bad address or sender (the `detail` says why), 429 daily limit used up, 502 provider failed. Handle these without crashing.
 - Never send email for `simulated: true` requests, and never inside the 4-second USSD reply.
 
+## Taking payments (only if this project needs it)
+
+Once Payments is ticked for our app on the portal, the gateway takes Mobile Money and card payments in Ghana cedis. From the backend, with the same `X-App-Secret` header:
+
+```
+POST https://kit.asumics.online/api/apps/<app_id>/payments
+{ "amount": 150.00, "description": "Order 1042", "reference": "order-1042",
+  "return_url": "https://our-app.com/orders/1042", "notify_url": "https://our-backend.com/paid",
+  "customer": {"name": "Ama Mensah", "phone": "0241234567"}, "metadata": {"order_id": 1042} }
+```
+
+- The answer has `id`, `status` (`pending`) and `checkout_url`. Redirect the customer's browser to `checkout_url`.
+- `reference` is our own order ID, up to 90 letters, digits, `.`, `_`, `:` or `-`. Repeating it while unpaid returns the same payment, so retry with the same reference after a timeout or a 502. A new order needs a new reference.
+- When the payment settles the gateway POSTs `{"event": "payment.succeeded" | "payment.failed", "livemode": bool, "data": {...payment...}}` to `notify_url`, signed with headers `X-Kit-Timestamp` and `X-Kit-Signature` exactly like USSD requests (same check, same secret). Answer 2xx quickly. Anything else is retried about every 5 minutes, up to 5 times, so marking an order paid must be idempotent (key it on `data.id`). Check `data.amount` matches the order.
+- Mark an order paid only from that notification or from `GET https://kit.asumics.online/api/apps/<app_id>/payments/<reference>`. The browser returning to `return_url` is not proof of payment.
+- Status codes: 403 payments not switched on, 409 reference already paid or used with another amount, 422 bad field, 502 provider failed (retry with the same reference).
+
 ## Tests
 
 Add tests for:
@@ -120,7 +137,7 @@ Add tests for:
 ## After the code is done, tell the human to
 
 1. Sign in at https://kit.asumics.online/#apps with their class email. A code comes by email.
-2. Add the app, or open it if it exists, and tick SMS, Storage or Email if the project uses them. For USSD, deploy the backend so the endpoint is on public HTTPS, then add its URL with format `gateway`.
+2. Add the app, or open it if it exists, and tick SMS, Storage, Email or Payments if the project uses them. For USSD, deploy the backend so the endpoint is on public HTTPS, then add its URL with format `gateway`.
 3. Copy the app ID and the secret into the deployed environment as `USSD_GATEWAY_APP_ID` and `USSD_GATEWAY_SECRET`.
    If the secret ever leaks (say, in a commit), press "New secret" on the app and update the environment. The old one stops working at once.
 4. For USSD, test it in the simulator at https://kit.asumics.online, entering the app ID.

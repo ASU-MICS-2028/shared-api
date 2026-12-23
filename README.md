@@ -1,11 +1,11 @@
-# Shared toolkit: USSD, SMS, storage and email for class projects
+# Shared toolkit: USSD, SMS, storage, email and payments for class projects
 
 One USSD short code (`*920*260#`, through Nalo) shared by several class projects. People dial it and see a menu of team apps. When they pick one, the gateway passes the rest of the session to that team's own endpoint.
 
 **Teams: start at https://kit.asumics.online.** The portal has the full docs, and everyone in the class already has access. You don't need to touch this repo.
 
 1. Sign in with your class email. We send you a 6-digit code.
-2. Add your app and tick what it uses: SMS, storage, email, or a USSD endpoint. You get an app ID and a secret, and you can come back for them any time. If a secret leaks, press **New secret** on the app and the old one stops working.
+2. Add your app and tick what it uses: SMS, storage, email, payments, or a USSD endpoint. You get an app ID and a secret, and you can come back for them any time. If a secret leaks, press **New secret** on the app and the old one stops working.
 3. For USSD, test it in the simulator with your app ID. Then pick a free menu number and it's live. People can also dial straight to you with `*920*260*N#`.
 
 You can keep an existing Africa's Talking or Nalo endpoint as it is; pick its format when you add the app.
@@ -61,6 +61,9 @@ Portal ─▶ kit /api/compute/... ─▶ compute (KIT_KEY, X-Member) ─▶ Coo
 | `STORAGE_QUOTA_MB` | Storage each app can use. Default: 100. Files are capped at 10 MB. |
 | `VMS_API_KEY` | VMS (Votex) email API key. Apps with email switched on send HTML email with `POST /api/apps/<id>/email` and their `X-App-Secret`. |
 | `EMAIL_DOMAINS` | Comma-separated domains verified in VMS that apps may send from, e.g. `asumics.online`. The first is the default (`no-reply@`). Email is off until this and `VMS_API_KEY` are set. |
+| `PAYMENT_API_KEY` | Votex365 partner key. `vxp_test_…` opens a simulated checkout and no money moves; `vxp_live_…` takes real money, paid out to whoever owns the Votex account. Apps with payments switched on call `POST /api/apps/<id>/payments`. |
+| `PAYMENT_WEBHOOK_SIGNING_SECRET` | The `whsec_…` for the same mode. In the Votex dashboard, set the webhook URL to `https://kit.asumics.online/api/payments/webhook`. Payments are off until both are set. |
+| `PAYMENT_API_URL` | Default `https://utilities.votex365.com/api/v1/partner`. |
 | `EMAIL_DAILY_LIMIT` | Email recipients each app can send to per day (UTC). Default: 100. |
 | `SMS_DAILY_LIMIT` | SMS each app can send per day (UTC), so one team can't burn the credit. Default: 50. |
 | `ALLOW_PRIVATE_URLS` | `1` allows `http://` and private addresses. Local development only. |

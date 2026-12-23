@@ -7,7 +7,7 @@ import { useConsole } from "./Layout";
 import { formats } from "./NewApp";
 import { appStatus } from "./shared";
 
-const TABS: [string, string, IconName][] = [["", "Overview", "home"], ["ussd", "USSD", "ussd"], ["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"]];
+const TABS: [string, string, IconName][] = [["", "Overview", "home"], ["ussd", "USSD", "ussd"], ["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"], ["payments", "Payments", "payments"]];
 
 export default function AppDetail() {
   const { id = "", tab = "" } = useParams();
@@ -33,7 +33,7 @@ export default function AppDetail() {
         {TABS.map(([t, label, icon]) => (
           <NavLink key={t} end to={`/console/apps/${app.id}${t ? "/" + t : ""}`} className={() => `tab ${tab === t ? "on" : ""}`}>
             <Icon name={icon} />{label}
-            {t && t !== "ussd" && <span className={`count`}>{app[t as "sms" | "storage" | "email"] ? "on" : "off"}</span>}
+            {t && t !== "ussd" && <span className={`count`}>{app[t as "sms" | "storage" | "email" | "payments"] ? "on" : "off"}</span>}
           </NavLink>
         ))}
       </nav>
@@ -42,6 +42,7 @@ export default function AppDetail() {
       {tab === "sms" && <Service app={app} save={save} kind="sms" activity={activity} />}
       {tab === "storage" && <Service app={app} save={save} kind="storage" activity={activity} />}
       {tab === "email" && <Service app={app} save={save} kind="email" activity={activity} />}
+      {tab === "payments" && <Service app={app} save={save} kind="payments" activity={activity} />}
     </>
   );
 }
@@ -95,7 +96,7 @@ function Overview({ app, save, activity }: { app: App; save: Save; activity: Act
     navigate("/console/apps");
   };
 
-  const services: ["sms" | "storage" | "email", string, IconName][] = [["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"]];
+  const services: ["sms" | "storage" | "email" | "payments", string, IconName][] = [["sms", "SMS", "sms"], ["storage", "Storage", "storage"], ["email", "Email", "email"], ["payments", "Payments", "payments"]];
 
   return (
     <div className="stack">
@@ -203,10 +204,11 @@ const KIND = {
   sms: { label: "SMS", doc: "/console/docs#sms", icon: "sms", text: "Send to Ghana numbers from your backend." },
   storage: { label: "Storage", doc: "/console/docs#storage", icon: "storage", text: "A private space for your app's files." },
   email: { label: "Email", doc: "/console/docs#email", icon: "email", text: "HTML email from an @asumics.online address." },
+  payments: { label: "Payments", doc: "/console/docs#payments", icon: "payments", text: "Take Mobile Money and card payments in cedis." },
 } as const;
 
 function Service({ app, save, kind, activity }: { app: App; save: Save; kind: keyof typeof KIND; activity: Activity | null }) {
-  const { limits, services } = useInfo();
+  const { limits, services, payments_live } = useInfo();
   const { run, error } = useSaver(save);
   const k = KIND[kind];
   const u = activity?.usage;
@@ -234,6 +236,13 @@ function Service({ app, save, kind, activity }: { app: App; save: Save; kind: ke
     meter = <Stat icon="email" label="Recipients today" value={u?.emails_today ?? 0} of={limits.email_daily}><Bar value={u?.emails_today ?? 0} max={limits.email_daily} /></Stat>;
     table = <Log icon="inbox" empty="No email yet." head={["When", "Recipients", "Result"]}
       rows={(activity?.emails ?? []).map((m) => [when(m.at), String(m.recipients), sent(m.ok)])} />;
+  } else if (kind === "payments") {
+    const paid = (activity?.payments ?? []).filter((p) => p.status === "paid").length;
+    meter = <Stat icon="payments" label="Paid, of the last 20" value={paid} />;
+    const tone = { paid: "ok", failed: "err", pending: "neutral" } as const;
+    table = <Log icon="payments" empty="No payments yet." head={["When", "Reference", "GHS", "Status"]}
+      rows={(activity?.payments ?? []).map((p) => [when(p.at), <span className="mono">{p.reference}</span>, p.amount.toFixed(2),
+        <Chip tone={tone[p.status]}>{p.livemode ? p.status : `${p.status} (test)`}</Chip>])} />;
   } else {
     meter = <Stat icon="storage" label="Stored" value={bytes(u?.storage_bytes ?? 0)} of={bytes(limits.storage_bytes)}><Bar value={u?.storage_bytes ?? 0} max={limits.storage_bytes} /></Stat>;
     table = <Log icon="file" empty="No files yet. Upload from your backend." head={["Name", "Size", "Type", "Uploaded"]}
@@ -248,7 +257,7 @@ function Service({ app, save, kind, activity }: { app: App; save: Save; kind: ke
         <Card className="icon-list">
           <div className="icon-row">
             <span className="icon-tile"><Icon name={k.icon} /></span>
-            <span className="row-text"><strong>{k.label} is on</strong><small>{kind === "storage" ? `${bytes(limits.file_bytes)} a file` : "Resets at midnight UTC"}</small></span>
+            <span className="row-text"><strong>{k.label} is on</strong><small>{kind === "storage" ? `${bytes(limits.file_bytes)} a file` : kind === "payments" ? (payments_live ? "Live: real money" : "Test mode: no money moves") : "Resets at midnight UTC"}</small></span>
             <Toggle label={k.label} checked onChange={() => run({ [kind]: false }, `${k.label} off`)} />
           </div>
           <Link to={k.doc} className="icon-row">

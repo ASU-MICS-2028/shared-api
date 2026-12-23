@@ -14,6 +14,7 @@ os.environ.update(
     NALO_SMS_API_KEY="key", NALO_SMS_SENDER_ID="Class", SMS_DAILY_LIMIT="2",
     R2_ENDPOINT="https://r2.example", R2_BUCKET="b", R2_ACCESS_KEY_ID="k", R2_SECRET_ACCESS_KEY="s",
     STORAGE_QUOTA_MB="1", VMS_API_KEY="vk", EMAIL_DOMAINS="asumics.online", EMAIL_DAILY_LIMIT="3",
+    PAYMENT_API_KEY="vxp_test_k", PAYMENT_WEBHOOK_SIGNING_SECRET="whsec_t",
 )
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -23,7 +24,33 @@ from gateway import main  # noqa: E402
 calls = []
 
 
+votex_payments = {}
+
+
+def fake_votex(request: httpx.Request) -> httpx.Response:
+    """Votex partner API: idempotent on reference, 409 on a reused one with a new amount."""
+    calls.append((request, json.loads(request.content) if request.content else None))
+    if request.method == "GET":
+        p = votex_payments.get(request.url.path.rsplit("/", 1)[1])
+        return httpx.Response(200, json=p) if p else httpx.Response(404, json={"detail": {"code": "not_found"}})
+    body = json.loads(request.content)
+    if body["description"] == "boom":
+        return httpx.Response(502, json={"detail": {"code": "provider_error", "message": "x"}})
+    same = next((p for p in votex_payments.values() if p["reference"] == body["reference"]), None)
+    if same:
+        if same["amount"] != body["amount"] or same["status"] == "paid":
+            return httpx.Response(409, json={"detail": {"code": "reference_conflict", "message": "x"}})
+        return httpx.Response(200, json=same)
+    p = {"id": f"P{len(votex_payments) + 1}", "reference": body["reference"], "status": "pending",
+         "amount": body["amount"], "currency": "GHS", "livemode": False, "paid_at": None,
+         "checkout_url": f"https://pay.example/{len(votex_payments) + 1}"}
+    votex_payments[p["id"]] = p
+    return httpx.Response(201, json=p)
+
+
 def fake_app(request: httpx.Request) -> httpx.Response:
+    if request.url.host == "utilities.votex365.com":
+        return fake_votex(request)
     if request.url.host == "at":
         form = dict(x.split("=", 1) for x in request.content.decode().split("&"))
         form = {k: v.replace("%2A", "*").replace("%23", "#") for k, v in form.items()}
@@ -43,6 +70,8 @@ def fake_app(request: httpx.Request) -> httpx.Response:
                                          "recipients": [{"address": t, "status": "sent"} for t in body["to"]]})
     if request.url.host == "down":
         return httpx.Response(500)
+    if request.url.host == "shop":
+        return httpx.Response(200)
     if request.url.host == "nalo":
         return httpx.Response(200, json={"MSG": f"N {body['USERDATA']}", "MSGTYPE": body["USERDATA"] != "9"})
     if body["path"] == ["9"]:
@@ -105,6 +134,8 @@ def reset():
     main.db.execute("delete from files")
     main.db.execute("delete from emails")
     main.db.execute("delete from requests")
+    main.db.execute("delete from payments")
+    votex_payments.clear()
     main.db.execute("delete from logins")
     main.codes.clear()
     main.s3.objects.clear()
@@ -332,7 +363,7 @@ def test_portal_not_built_says_so(monkeypatch, tmp_path):
 def test_info_lists_limits_and_services():
     info = c.get("/api/info").json()
     assert info["limits"]["sms_daily"] == 2 and info["limits"]["storage_bytes"] == 1_000_000
-    assert info["services"] == {"sms": True, "storage": True, "email": True, "sign_in": True,
+    assert info["services"] == {"sms": True, "storage": True, "email": True, "payments": True, "sign_in": True,
                                 "compute": False}
     assert info["max_apps"] == main.APPS_PER_MEMBER
 
@@ -569,3 +600,83 @@ def test_sign_in_sends_the_designed_email(monkeypatch):
     asyncio.run(main.send_code("ama@ashesi.edu.gh", "654321"))
     assert sent[0]["subject"] == "654321 is your toolkit sign-in code"
     assert "shared toolkit" in sent[0]["html"] and "654321" in sent[0]["text"]
+
+
+# ---------- payments ----------
+
+def pay(app, secret=None, **body):
+    body = {"amount": 150.0, "description": "Order 1042", "reference": "order-1042",
+            "return_url": "https://shop/thanks", "notify_url": "http://shop/paid"} | body
+    return c.post(f"/api/apps/{app['id']}/payments", json=body, headers={"X-App-Secret": secret or app["secret"]})
+
+
+def votex_webhook(payment_id, status="paid", amount=150.0, secret="whsec_t", ts=None):
+    p = main.db.execute("select * from payments where id = ?", (payment_id,)).fetchone()
+    event = {"id": "E1", "event": f"payment.{'succeeded' if status == 'paid' else 'failed'}", "livemode": False,
+             "data": {"id": payment_id, "reference": f"{p['app_id']}-{p['reference']}" if p else "x", "status": status,
+                      "amount": amount, "currency": "GHS", "paid_at": "2026-12-23T10:00:00+00:00" if status == "paid" else None}}
+    body = json.dumps(event).encode()
+    ts = ts or str(int(main.time.time()))
+    return c.post("/api/payments/webhook", content=body, headers={
+        "X-Votex-Webhook-Timestamp": ts, "X-Votex-Webhook-Signature": main.sign(secret.encode(), ts, body)})
+
+
+def test_payment_create_is_namespaced_and_idempotent():
+    assert pay(AC).status_code == 403  # not switched on yet
+    switch(AC, payments=True)
+    r = pay(AC, customer={"name": "Ama"}, metadata={"order": 1042})
+    assert r.status_code == 201, r.text
+    out = r.json()
+    assert out["reference"] == "order-1042" and out["status"] == "pending" and out["checkout_url"].startswith("https://pay.")
+    assert out["metadata"] == {"order": 1042} and out["livemode"] is False
+    req, body = calls[-1]
+    assert req.headers["Authorization"] == "Bearer vxp_test_k"
+    assert body["reference"] == f"{AC['id']}-order-1042" and "notify_url" not in body
+    again = pay(AC)  # a retry gets the same payment back
+    assert again.status_code == 200 and again.json()["id"] == out["id"]
+    assert pay(AC, amount=99.0).status_code == 409  # same reference, new amount
+    assert pay(AC, amount=1.005, reference="r2").status_code == 422
+    assert pay(AC, reference="r3", notify_url="ftp://shop/x").status_code == 422
+    assert pay(AC, reference="r4", description="boom").status_code == 502
+    assert pay(AC, secret="wrong").status_code == 404
+    switch(AT, payments=True)  # another app can use the same reference: it's a different payment
+    assert pay(AT).json()["id"] != out["id"]
+
+
+def test_webhook_marks_paid_once_and_forwards_signed():
+    switch(AC, payments=True)
+    pid = pay(AC).json()["id"]
+    assert votex_webhook(pid, secret="wrong").status_code == 401
+    assert votex_webhook(pid, ts=str(int(main.time.time()) - 600)).status_code == 401
+    assert votex_webhook(pid, amount=1.0).status_code == 200  # amount mismatch: ignored, not paid
+    assert main.db.execute("select status from payments where id = ?", (pid,)).fetchone()[0] == "pending"
+    calls.clear()
+    assert votex_webhook(pid).status_code == 200
+    req, body = calls[-1]
+    assert str(req.url) == "http://shop/paid" and body["event"] == "payment.succeeded"
+    assert body["data"]["reference"] == "order-1042" and body["data"]["status"] == "paid"
+    assert req.headers["X-Kit-Signature"] == main.sign(AC["secret"].encode(), req.headers["X-Kit-Timestamp"], req.content)
+    assert votex_webhook(pid, status="failed").status_code == 200  # paid is final
+    got = c.get(f"/api/apps/{AC['id']}/payments/order-1042", headers={"X-App-Secret": AC["secret"]})
+    assert got.json()["status"] == "paid" and got.json()["paid_at"]
+    assert votex_webhook("nobody").status_code == 200  # not made through the kit
+
+
+def test_webhook_asks_votex_to_retry_when_the_app_is_down():
+    switch(AC, payments=True)
+    pid = pay(AC, notify_url="http://down/paid").json()["id"]
+    assert votex_webhook(pid).status_code == 502
+    log = me.get(f"/api/logs?app={AC['id']}&kind=payments").json()["entries"]
+    assert log[0]["status"] == 500 and "try again" in log[0]["note"]
+
+
+def test_get_payment_asks_votex_when_still_pending():
+    switch(AC, payments=True)
+    pid = pay(AC, notify_url=None).json()["id"]
+    url, h = f"/api/apps/{AC['id']}/payments/order-1042", {"X-App-Secret": AC["secret"]}
+    assert c.get(url, headers=h).json()["status"] == "pending"
+    votex_payments[pid] |= {"status": "paid", "paid_at": "2026-12-23T10:00:00+00:00"}  # webhook never came
+    assert c.get(url, headers=h).json()["status"] == "paid"
+    assert c.get(f"/api/apps/{AC['id']}/payments/nope", headers=h).status_code == 404
+    acts = me.get(f"/api/apps/{AC['id']}/activity").json()["payments"]
+    assert acts == [{"reference": "order-1042", "amount": 150.0, "status": "paid", "livemode": False, "at": acts[0]["at"]}]

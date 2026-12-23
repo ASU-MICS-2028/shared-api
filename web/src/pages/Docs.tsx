@@ -12,6 +12,7 @@ const sections: [string, string, IconName][] = [
   ["sms", "SMS", "sms"],
   ["storage", "Storage", "storage"],
   ["email", "Email", "email"],
+  ["payments", "Payments", "payments"],
 ];
 const H = ({ icon, children }: { icon: IconName; children: string }) => <h2><span className="icon-tile"><Icon name={icon} /></span>{children}</h2>;
 
@@ -34,7 +35,7 @@ export function ConsoleDocs() {
 }
 
 function DocsContent({ inConsole = false }: { inConsole?: boolean }) {
-  const { limits, service_code } = useInfo();
+  const { limits, service_code, payments_live } = useInfo();
   const { hash } = useLocation();
   useEffect(() => { if (hash) document.getElementById(hash.slice(1))?.scrollIntoView(); }, [hash]);
   // marks the section being read in the contents on the right
@@ -148,6 +149,33 @@ X-App-Secret: <your secret>
               ["422", "A bad address, a sender outside @asumics.online, or the provider refused it (the message says why)."],
               ["429", `You've used today's ${limits.email_daily} recipients. It resets at midnight UTC.`],
               ["502", "The email provider failed. It doesn't count towards your limit."],
+            ]} />
+          </section>
+
+          <section id="payments">
+            <H icon="payments">Payments</H>
+            <div className="facts"><span className="fact"><Icon name="payments" size={14} />Mobile Money and card</span><span className="fact"><Icon name="gauge" size={14} />Up to GHS 10,000</span><span className="fact"><Icon name="shield" size={14} />{payments_live ? "Live" : "Test mode"}</span></div>
+            <p>Switch Payments on for your app. Your backend creates a payment, sends the customer to the <code>checkout_url</code> it gets back, and we tell your <code>notify_url</code> when it's paid.{!payments_live && " The kit is in test mode: checkout shows Pay and Fail buttons and no money moves."}</p>
+            <pre className="code">{`POST https://kit.asumics.online/api/apps/<app_id>/payments
+X-App-Secret: <your secret>
+
+{
+  "amount": 150.00,
+  "description": "Order 1042",
+  "reference": "order-1042",
+  "return_url": "https://your-app.com/orders/1042",
+  "notify_url": "https://your-backend.com/paid",
+  "customer": { "name": "Ama Mensah", "phone": "0241234567" },
+  "metadata": { "order_id": 1042 }
+}`}</pre>
+            <p>You get back the payment with its <code>id</code>, <code>status</code> (<code>pending</code>) and <code>checkout_url</code>. <code>reference</code> is your own order ID: sending the same one again while it's unpaid gives you the same payment, so retries are safe. Use a new reference for each order.</p>
+            <p>When the payment settles we <code>POST</code> to your <code>notify_url</code>: <code>{`{"event": "payment.succeeded", "livemode": false, "data": {…the payment…}}`}</code>, or <code>payment.failed</code>. It's signed like USSD requests, with headers <code>X-Kit-Timestamp</code> and <code>X-Kit-Signature</code>: <a href="#verify">verify it</a> the same way. Answer 2xx; anything else and it comes again about every 5 minutes, up to 5 times, so marking an order paid must be safe to run twice.</p>
+            <p>Only mark an order paid from that notification, or from <code>GET /api/apps/&lt;app_id&gt;/payments/&lt;reference&gt;</code>, which checks with the provider if it's still pending. The customer landing back on your <code>return_url</code> proves nothing.</p>
+            <Codes rows={[
+              ["403", "Payments aren't switched on for your app."],
+              ["409", "That reference is already paid, or was used with a different amount."],
+              ["422", "A bad amount (more than 2 decimal places or over 10,000), URL or field."],
+              ["502", "The payment provider failed. Retry with the same reference."],
             ]} />
           </section>
         </article>
